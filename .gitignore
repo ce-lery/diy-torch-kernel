@@ -1,0 +1,22 @@
+# python environment
+.env
+__pycache__
+cache
+
+# results
+results
+build
+*.so
+*.zip
+pybind11
+libtorch
+MNIST
+
+# *.nsys-rep
+*.nsys-rep
+
+# others
+tmp
+
+# src
+src/pytorch/*
