@@ -45,7 +45,6 @@ Sgd(
     check_tensor_on_cuda(_state, "state", __func__);
 
     int numElements = _param.numel();
-    // std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor param = _param.contiguous();
     torch::Tensor dparam = _dparam.contiguous();
@@ -62,15 +61,6 @@ Sgd(
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
 
-    #ifdef DEBUG
-        std::cout << "lr: " << float(lr) << std::endl;
-        std::cout << "momentum: " << float(momentum) << std::endl;
-        std::cout << "param: " << std::endl << param << std::endl;
-        std::cout << "dparam: " << std::endl << dparam << std::endl;
-        std::cout << "state: " << std::endl << state << std::endl;
-
-    #endif
-
     SgdKernel<<<blocksPerGrid, threadsPerBlock>>>(
         param_ptr,
         dparam_ptr,
@@ -79,11 +69,6 @@ Sgd(
         momentum,
         numElements
     );
-
-    #ifdef DEBUG
-        std::cout << "output param: " << std::endl << param.to(torch::kCPU) << std::endl;
-        std::cout << "output state: " << std::endl << state.to(torch::kCPU) << std::endl;
-    #endif
 
     return std::tuple<torch::Tensor, torch::Tensor>{std::move(param), std::move(state)};
 }
@@ -167,18 +152,6 @@ Adamw(
         weight_decay,
         numElements
     );
-
-    #ifdef DEBUG
-        std::cout << "lr: " << float(lr) << std::endl;
-        std::cout << "beta1: " << float(beta1) << std::endl;
-        std::cout << "beta2: " << float(beta2) << std::endl;
-        std::cout << "eps: " << float(eps) << std::endl;
-        std::cout << "weight_decay: " << float(weight_decay) << std::endl;
-        std::cout << "param: " << std::endl << param << std::endl;
-        std::cout << "dparam: " << std::endl << dparam << std::endl;
-        std::cout << "m: " << std::endl << m << std::endl;
-        std::cout << "v: " << std::endl << v << std::endl;
-    #endif
 
     return std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>{std::move(param), 
                                                                    std::move(m), 

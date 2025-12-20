@@ -1,10 +1,7 @@
 #include <iostream>
 #include <cuda_runtime.h>
-#include <cuda_bf16.h>
-// #include <torch/torch.h>
 #include <torch/extension.h>
 #include <pybind11/pybind11.h>
-// #include "c10/util/ArrayRef.h"
 #include "linear.h"
 #include "optimizer.h"
 #include "embedding.h"

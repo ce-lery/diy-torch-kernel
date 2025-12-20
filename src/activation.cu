@@ -71,11 +71,6 @@ torch::Tensor GeluForward(const torch::Tensor& _x)
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     GeluForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr, out_ptr, numElements);
 
-    #ifdef DEBUG
-    std::cout << "input: " << std::endl << x << std::endl;
-    std::cout << "output: " << std::endl << out << std::endl;
-    #endif
-
     return out;
 }
 
@@ -128,12 +123,6 @@ torch::Tensor GeluBackward(const torch::Tensor& _grad, const torch::Tensor& _x)
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     GeluBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr, grad_ptr, out_ptr, numElements);
-
-    #ifdef DEBUG
-    std::cout << "input: " << std::endl << x << std::endl;
-    std::cout << "grad: " << std::endl << grad << std::endl;
-    std::cout << "output: " << std::endl << out << std::endl;
-    #endif
 
     return out;
 }

@@ -26,19 +26,9 @@ __global__ void MseLossForwardKernel(
     if(i < numElements && i%numColumns==0){
         float tmp = 0;
         for(int k=0;k<numElements/numRows;k++){
-            #ifdef DEBUG
-                printf("i:%d, i+k:%d, i/numColumns:%d, sum:%f\n",i,i+k,i/numColumns, tmp);
-            #endif
             float diff = float(t[i+k]) - float(x[i+k]);
             tmp = (k==0) ? diff*diff/numElements : tmp+diff*diff/numElements;
-            #ifdef DEBUG
-                printf("i:%d, i+k:%d, i/numColumns:%d, sum:%f\n",i,i+k,i/numColumns, tmp);
-            #endif
         }
-
-        #ifdef DEBUG
-            printf("k:%d,sum:%f\n",i/numColumns,tmp);
-        #endif
         atomicAdd(&loss[0],tmp);
 
     }
@@ -54,11 +44,9 @@ torch::Tensor MseLossForward(
     check_tensor_on_cuda(_input, "input", __func__);
     check_tensor_on_cuda(_target, "target", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _input.size(-2);
     int n = _input.size(-1);
     int numElements = _input.numel();
-    // std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor input = _input.contiguous();
     torch::Tensor target = _target.contiguous();
@@ -72,11 +60,6 @@ torch::Tensor MseLossForward(
     loss = loss.to(torch::kFloat32);
     float* loss_ptr = (float*)loss.data_ptr();
 
-    #ifdef DEBUG
-        std::cout << "input: " << std::endl << input << std::endl;
-        std::cout << "target: " << std::endl << target << std::endl;
-    #endif
-
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements+ threadsPerBlock - 1) / threadsPerBlock;
     MseLossForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
@@ -88,9 +71,6 @@ torch::Tensor MseLossForward(
         numElements
     );
 
-    #ifdef DEBUG
-        std::cout << "output loss: " << loss << std::endl;
-    #endif
 
     return loss;
 }
@@ -126,7 +106,6 @@ MseLossBackward(
     check_tensor_on_cuda(_target, "target", __func__);
     check_tensor_on_cuda(_grad_output, "grad_output", __func__);
 
-    // Allocate the host input vector A, B, and C
     int numElements = _input.numel();
     // std::cout << m <<" "<< n << std::endl;
 
@@ -161,14 +140,6 @@ MseLossBackward(
         numElements
     );
 
-    #ifdef DEBUG
-        std::cout << "input: " << std::endl << input << std::endl;
-        std::cout << "target: " << std::endl << target << std::endl;
-        std::cout << "grad_output: " << std::endl << grad_output << std::endl;
-        std::cout << "grad_input: " << std::endl << grad_input<< std::endl;
-        std::cout << "grad_target: " << std::endl << grad_target<< std::endl;
-    #endif
-
     return std::tuple<torch::Tensor, torch::Tensor>{grad_input, grad_target};
 }
 
@@ -202,22 +173,12 @@ __global__ void CrossEntropyLossForwardKernel(
     if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
         float buf = 0;
         for(int k=0;k<numColumns;k++){
-            #ifdef DEBUG
-                printf("i:%d, i+k:%d, i/numColumns:%d, sum:%f, x[i+k]:%f\n",i,i+k,i/numColumns, buf, float(x[i+k]));
-            #endif
             buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
-            #ifdef DEBUG
-                printf("i:%d, i+k:%d, i/numColumns:%d, sum:%f, x[i+k]:%f\n",i,i+k,i/numColumns, buf, float(x[i+k]));
-            #endif
         }
         //for i in range(batch_size):
         //      probabilities[i] = log_probs[i, targets[i]]
         //loss = -probabilities.mean()
         float tmp = -1*logf(float(x[i+target_idx[i/numColumns]]) / (buf+1e-8)) / (float(numElements/numColumns-ignore_cnt)+1e-8);
-        #ifdef DEBUG
-            printf("k:%d,head:%f,sum:%f,ans:%f\n",i/numColumns,float(x[i+target_idx[i/numColumns]]),buf,tmp);
-            printf("i=%d, target_idx[i/numColumns]=%d, the value is %f\n",i,target_idx[i/numColumns],float(x[i+target_idx[i/numColumns]]));
-        #endif
         atomicAdd(&loss[0],tmp);
     }
 }
@@ -232,10 +193,8 @@ torch::Tensor CrossEntropyLossForward(
     check_tensor_on_cuda(_input, "input", __func__);
     check_tensor_on_cuda(_target, "target", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _input.size(-2);
     int n = _input.size(-1);
-    //std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor input = _input.contiguous();
     torch::Tensor target = _target.contiguous();
@@ -250,11 +209,8 @@ torch::Tensor CrossEntropyLossForward(
     float* loss_ptr = (float*)loss.data_ptr();
 
     int ignore_cnt = torch::sum(target==ignore_index).item().toUInt32();
-    #ifdef INFO
-        std::cout << "ignore_cnt: "  << ignore_cnt << std::endl;
-    #endif
 
-    // Launch the Vector Add CUDA Kernel
+    // Launch CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (input.numel() + threadsPerBlock - 1) / threadsPerBlock;
     CrossEntropyLossForwardKernel<<<blocksPerGrid,threadsPerBlock>>>(
@@ -267,11 +223,6 @@ torch::Tensor CrossEntropyLossForward(
                                                                     ignore_index,
                                                                     ignore_cnt
                                                                     );
-    #ifdef DEBUG
-        std::cout << "input[0][0]: " << std::endl << input[0][0] << std::endl;
-        std::cout << "target: " << std::endl << target << std::endl;
-        std::cout << "output loss: " << loss << std::endl;
-    #endif
 
     return loss;
 }
@@ -298,18 +249,7 @@ __global__ void CrossEntropyLossBackwardKernel(
  
     /*** softmax function ***/
     // X has been already changed to exp(X) in cross_entropy_loss_forward_kernel, 
-    // so next process is unneccesary. I comment out them.
-    // if(i < numElements && i%numColumns==0){
-    //     // max
-    //     float max_val = -INFINITY;
-    //     for(int k=0; k<numColumns; k++){
-    //         max_val = fmaxf(max_val, float(x[i+k]));
-    //     }
-    //     // exp(x - max) normalization
-    //     for(int k=0; k<numColumns; k++){
-    //         x[i+k] = (expf(float(x[i+k]) - max_val));
-    //     }
-    // }
+    // so exp(X) is unneccesary. 
 
     if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
         float buf = 0;
@@ -325,12 +265,9 @@ __global__ void CrossEntropyLossBackwardKernel(
         for(int k=0;k<numColumns;k++){
             grad_input[i+k] = (x[i+k]);
         }
+
         //softmax(x)-1 when target_idx is 1 
-        //printf("[before]i=%d, target_idx[i/numColumns]=%d, [grad_input[%d] value is %f, smem[%d]=%f\n",i,target_idx[i/numColumns],i+target_idx[i/numColumns],float(grad_input[i+target_idx[i/numColumns]]),i/numColumns,smem[i/numColumns]);
         grad_input[i+target_idx[i/numColumns]] -= (1);
-        #ifdef INFO
-            printf("i=%d, target_idx[i/numColumns]=%d, [grad_input[%d]-=1. the value is %f\n",i,target_idx[i/numColumns],i+target_idx[i/numColumns],float(grad_input[i+target_idx[i/numColumns]]));
-        #endif
 
         //for(int k=0;k<numColumns;k++){
         //    grad_input[i+k] /= (numRows-ignore_cnt);
@@ -357,11 +294,8 @@ torch::Tensor CrossEntropyLossBackward(
     check_tensor_on_cuda(_input, "input", __func__);
     check_tensor_on_cuda(_target, "target", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _input.size(-2);
     int n = _input.size(-1);
-    // std::cout <<"m:"<< m <<" "<< "n:"<<n << std::endl;
-    // std::cout << "numElements:" << _input.numel() << std::endl;
 
     torch::Tensor input = _input.contiguous();
     torch::Tensor target = _target.contiguous();
@@ -379,11 +313,8 @@ torch::Tensor CrossEntropyLossBackward(
     float* grad_input_ptr = (float*)grad_input.data_ptr();
 
     int ignore_cnt = torch::sum(target==ignore_index).item().toUInt32();
-    #ifdef INFO
-        std::cout << "ignore_cnt: "  << ignore_cnt << std::endl;
-    #endif
 
-    // Launch the Vector Add CUDA Kernel
+    // Launch CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (input.numel() + threadsPerBlock - 1) / threadsPerBlock;
     CrossEntropyLossBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>(
@@ -396,12 +327,6 @@ torch::Tensor CrossEntropyLossBackward(
         ignore_index,
         ignore_cnt 
     );
-
-    #ifdef INFO
-        std::cout << "input: " << std::endl << input << std::endl;
-        std::cout << "target: " << std::endl << target << std::endl;
-        std::cout << "grad_input: " << std::endl << grad_input<< std::endl;
-    #endif
 
     return grad_input;
 }
@@ -432,19 +357,10 @@ __global__ void DropoutForwardKernel(
 		// implement for train
 		curandState localState = state[i];
 		// create random data
-        // TODO: to be curand_uniform4: https://docs.nvidia.com/cuda/curand/device-api-overview.html#pseudorandom-sequences
 		float random = curand_uniform(&localState);
-
-        #ifdef DEBUG
-            printf("random[%d]: %f\n",i,random);
-        #endif
 
 		mask[i] = (random>dropout_ratio)?(1.0f):(0.0f); 
 		x[i] = (dropout_ratio!=1) ? (x[i] * mask[i] / (1.0f - dropout_ratio)) : 0;
-
-        #ifdef DEBUG
-            printf("x[%d]: %f\n",i,x[i]);
-        #endif
 	}	
 
 }
@@ -463,11 +379,9 @@ torch::Tensor DropoutForward(
     check_tensor_on_cuda(_x, "x", __func__);
     check_tensor_on_cuda(_mask, "mask", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _x.size(-2);
     int n = _x.size(-1);
     int numElements = _x.numel();
-    //std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor x = _x.contiguous();
     torch::Tensor mask = _mask.contiguous();
@@ -484,10 +398,6 @@ torch::Tensor DropoutForward(
     DropoutForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,mask_ptr,state,numElements,dropout_ratio,train);
 
     cudaFree(state);
-    #ifdef DEBUG
-        std::cout << "x: " << std::endl << x << std::endl;
-        std::cout << "mask: " << std::endl << mask << std::endl;
-    #endif
 
     return x;
 }
@@ -518,11 +428,9 @@ torch::Tensor DropoutBackward(
     check_tensor_on_cuda(_dout, "dout", __func__);
     check_tensor_on_cuda(_mask, "mask", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _dout.size(-2);
     int n = _dout.size(-1);
     int numElements = _dout.numel();
-    //std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor dout = _dout.contiguous();
     torch::Tensor mask = _mask.contiguous();
@@ -541,10 +449,6 @@ torch::Tensor DropoutBackward(
                                                 numElements);
 
     cudaFree(devStates);
-    #ifdef DEBUG
-        std::cout << "dout: " << std::endl << dout << std::endl;
-        std::cout << "mask: " << std::endl << mask << std::endl;
-    #endif
 
     return dout;
 }
@@ -565,23 +469,12 @@ __global__ void DytForwardKernel(
     if(i < numElements){
         // x = torch.tanh(self.alpha * x)
         out[i] = tanhf(x[i]*alpha[0]);
-        #ifdef DEBUG
-        printf("i:%d, x[i]:%f, alpha:%f\n",i,float(x[i]),float(alpha[0]));
-        #endif
     }
 
     // return x * self.weight + self.bias
     if(i < numElements && i/numColumns==0){
         for(int k=0;k<numElements/numColumns;k++){
-            #ifdef DEBUG
-            printf("i:%d,i+k*numColumns:%d,i numColumns:%d ,out[i+k*numColumns]:%f, weight:%f, bias:%f\n",\
-                   i,i+k*numColumns,i%numColumns,float(out[i+k*numColumns]),float(weight[i%numColumns]),float(bias[i%numColumns]));
-            #endif
             out[i+k*numColumns] = out[i+k*numColumns]*weight[i%numColumns]+bias[i%numColumns];
-            #ifdef DEBUG
-            printf("i:%d,i+k*numColumns:%d, out[i+k*numColumns]:%f\n",\
-                i,i+k*numColumns,float(out[i+k*numColumns]));
-            #endif
         }
     }
 }
@@ -593,19 +486,15 @@ torch::Tensor DytForward(
     torch::Tensor &_bias
 )
 {
-    //TODO: check dtype
-
     //Check argument's tensors are on cuda.
     check_tensor_on_cuda(_x, "x", __func__);
     check_tensor_on_cuda(_alpha, "alpha", __func__);
     check_tensor_on_cuda(_weight, "weight", __func__);
     check_tensor_on_cuda(_bias, "bias", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _x.size(-2);
     int n = _x.size(-1);
     int numElements = _x.numel();
-    //std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor x = _x.contiguous();
     torch::Tensor alpha = _alpha.contiguous();
@@ -622,18 +511,10 @@ torch::Tensor DytForward(
     torch::Tensor out = torch::empty_like(x, options);
     float* out_ptr = (float*)out.data_ptr();
 
-    // Launch the Vector Add CUDA Kernel
+    // Launch CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     DytForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,out_ptr,alpha_ptr,weight_ptr,bias_ptr,m,n,numElements);
-
-    #ifdef DEBUG
-        std::cout << "x: " << std::endl << x << std::endl;
-        std::cout << "alpha: " << std::endl << alpha << std::endl;
-        std::cout << "weight: " << std::endl << weight << std::endl;
-        std::cout << "bias: " << std::endl << bias << std::endl;
-        std::cout << "out: " << std::endl << out << std::endl;
-    #endif
 
     return out;
 }
@@ -666,11 +547,6 @@ __global__ void DytBackwardKernel(
         for(int k=0;k< numElements/numColumns;k++){
             float tanh_ax = tanhf(alpha[0]*x[i+k*numColumns]);
             grad_gamma[i%numColumns] += grad_y[i+k*numColumns]*tanh_ax;
-
-            #ifdef DEBUG
-                printf("i:%d, i+k*numColumns:%d, grad_y[i+k*numColumns]*tanh_ax=%f, grad_gamma[i numColumns]=%f\n",i,i+k*numColumns,float(grad_y[i+k*numColumns]*tanh_ax),float(grad_gamma[i%numColumns]));
-                printf("alpha[0]:%f, x[x[i+k*numColumns]:%f,tanhf(alpha[0]*float(x[i+k*numColumns]):%f\n",float(alpha[0]),float(x[i+k*numColumns]),float(tanh_ax));
-            #endif
         }
     }
 
@@ -702,11 +578,9 @@ DytBackward(
     check_tensor_on_cuda(_gamma, "weight", __func__);
     check_tensor_on_cuda(_grad_out, "grad_out", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = _x.size(-2);
     int n = _x.size(-1);
     int numElements = _x.numel();
-    //std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor x = _x.contiguous();
     torch::Tensor alpha = _alpha.contiguous();
@@ -730,7 +604,7 @@ DytBackward(
     float* grad_gamma_ptr = (float*)grad_gamma.data_ptr();
     float* grad_beta_ptr = (float*)grad_beta.data_ptr();
 
-    // Launch the Vector Add CUDA Kernel
+    // Launch CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     DytBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
@@ -746,17 +620,6 @@ DytBackward(
         n,
         numElements
     );
-
-    #ifdef DEBUG
-        std::cout << "x: " << std::endl << x << std::endl;
-        std::cout << "alpha: " << std::endl << alpha << std::endl;
-        std::cout << "gamma: " << std::endl << gamma << std::endl;
-        std::cout << "grad_out: " << std::endl << grad_out << std::endl;
-        std::cout << "grad_x: " << std::endl << grad_x << std::endl;
-        std::cout << "grad_alpha: " << std::endl << grad_alpha << std::endl;
-        std::cout << "grad_gamma: " << std::endl << grad_gamma << std::endl;
-        std::cout << "grad_beta: " << std::endl << grad_beta << std::endl;
-    #endif
 
     return std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor>{
         grad_x, 
@@ -789,27 +652,10 @@ __global__ void SoftmaxForwardKernel(
 
         float buf = 0;
         for(int k=0;k<numColumns;k++){
-            #ifdef DEBUG
-                printf("i:%d, i+k:%d, i/numColumns:%d, mem[i/numColumns]:%f, x[i+k]:%f\n",i,i+k,i/numColumns, buf, float(x[i+k]));
-            #endif
             buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
-            #ifdef DEBUG
-                printf("i:%d, i+k:%d, i/numColumns:%d, mem[i/numColumns]:%f, x[i+k]:%f\n",i,i+k,i/numColumns, buf, float(x[i+k]));
-            #endif
         }
         for(int k=0;k<numColumns;k++){
-            #ifdef DEBUG
-                if(x[i+k]==(NAN)) printf("[before]i=%d,i+k=%d,nan\n",i,i+k);
-                //if(x[i+k]==(INFINITY)) printf("[before]i=%d,i+k=%d,inf\n",i,i+k);
-                //if(x[i+k]==(-1*INFINITY)) printf("[before]i=%d,i+k=%d,-inf\n",i,i+k);
-            #endif
             x[i+k] /= (buf+1e-8);   // 1e-8 is epsilon
-            #ifdef DEBUG
-                if(x[i+k]==(NAN)) printf("i=%d,i+k=%d,nan\n",i,i+k);
-                //if(x[i+k]==(INFINITY)) printf("i=%d,i+k=%d,inf\n",i,i+k);
-                //if(x[i+k]==(-1*INFINITY)) printf("i=%d,i+k=%d,-inf\n",i,i+k);
-            #endif
-
         }
     }
 }
@@ -817,31 +663,21 @@ __global__ void SoftmaxForwardKernel(
 
 torch::Tensor SoftmaxForward(torch::Tensor &x)
 {
-    #ifdef DEBUG
-        std::cout << "\033[36m>>>>>>>>> SOURCE_CODE_LOG >>>>>>>>>\033[m" << std::endl;
-    #endif
-
     //Check argument's tensors are on cuda.
     check_tensor_on_cuda(x, "x", __func__);
 
-    // Allocate the host input vector A, B, and C
     int m = x.size(-2);
     int n = x.size(-1);
-    //std::cout << m <<" "<< n << std::endl;
 
     x = x.contiguous();
     float *x_ptr = (float*)x.data_ptr();
 
-    // Launch the Vector Add CUDA Kernel
+    // Launch CUDA Kernel
     int numElements = x.numel();
     // TODO: deal with x.dim()>=5, and x.dim()<=1;
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     SoftmaxForwardKernel<<<blocksPerGrid,threadsPerBlock>>>(x_ptr,n,numElements);
-
-    #ifdef DEBUG
-        std::cout << "x: " << std::endl << x << std::endl;
-    #endif
 
     return x;
 }
@@ -849,12 +685,6 @@ torch::Tensor SoftmaxForward(torch::Tensor &x)
 
 torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_dout)
 {
-    #ifdef INFO
-        std::cout << "\033[36m>>>>>>>>> SOURCE_CODE_LOG >>>>>>>>>\033[m" << std::endl;
-    #endif
-
-    //TODO: check dtype
-
     //Check argument's tensors are on cuda.
     check_tensor_on_cuda(_out, "out", __func__);
     check_tensor_on_cuda(_dout, "dout", __func__);
@@ -868,16 +698,10 @@ torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_d
     identity = identity.view({1,-1});
     identity = identity.expand({out.numel()/out.size(-1),-1});
     identity = identity.view({out.size(0),out.size(1),out.size(2),-1});
-    #ifdef DEBUG
-        std::cout << "identity: " << std::endl << identity << std::endl;
-    #endif
 
     out = out.unsqueeze({-2});
     torch::Tensor out_ex = out.expand({-1,-1,-1,out.size(-1),-1});
     out_ex = out_ex.reshape({out.size(0),out.size(1),out.size(2),-1});
-    #ifdef DEBUG
-        std::cout << "out_ex: " << std::endl << out_ex << std::endl;
-    #endif
 
     // d_sft = out_ex * identity - (sft.transpose(-1,-2) @ sft).view(sft.size(0),sft.size(1),sft.size(2),-1);
     out_ex = mul(out_ex, identity);
@@ -885,27 +709,13 @@ torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_d
     out_tmp = out_tmp.reshape({out.size(0),out.size(1),out.size(2),-1});
     out_ex = sub(out_ex, out_tmp);
 
-    #ifdef DEBUG
-        std::cout << "out_ex: " << std::endl << out_ex << std::endl;
-    #endif
-
     // grad_out = grad_out @ d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)
     dout = dout.unsqueeze({-2});
-
-    #ifdef DEBUG
-    std::cout << "dout: " << std::endl << dout << std::endl;
-    std::cout << "out_ex.view: " << std::endl << out_ex.view({out_ex.size(0),out_ex.size(1),out_ex.size(2),dout.size(-1),-1}) << std::endl;
-    #endif
 
     dout = \
         matmul(dout, out_ex.view({out_ex.size(0),out_ex.size(1),out_ex.size(2),dout.size(-1),-1}));
     dout = dout.squeeze({-2});
     out = out.squeeze({-2});
-
-    #ifdef DEBUG
-        std::cout << "out: " << std::endl << out << std::endl;
-        std::cout << "dout: " << std::endl << dout << std::endl;
-    #endif
 
     return dout;
 }

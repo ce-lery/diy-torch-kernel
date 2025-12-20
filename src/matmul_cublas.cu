@@ -88,10 +88,6 @@ void LtCompute(cublasLtHandle_t ltHandle,
     checkCublasStatus(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_TRANSB, &transb, sizeof(transb)));
     //  checkCublasStatus(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_TRANSC, &transc, sizeof(transc)));
 
-    // set scaling factors
-    // checkCublasStatus(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER, &a_scale, sizeof(a_scale)));
-    // checkCublasStatus(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &b_scale, sizeof(b_scale)));
-    // checkCublasStatus(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_C_SCALE_POINTER, &c_scale, sizeof(c_scale)));
     // create matrix descriptors, we are good with the details here so no need to set any extra attributes
     // table of supported type combinations can be found in the documentation: https://docs.nvidia.com/cuda/cublas/index.html#cublasltmatmul
     cublasLtMatrixLayout_t Adesc = NULL, Bdesc = NULL, Cdesc = NULL, Ddesc = NULL;
@@ -225,10 +221,6 @@ void LtMatmul(
 
 torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B)
 {
-    // torch::Tensor B = _B.transpose(0,1);
-    // std::cout << B << std::endl;
-    //std::cout << "matmul cublas" << std::endl;
-    // int N_org = 1;
     int m_org = _A.size(-2);
     int n_org = _B.size(-1);
 
@@ -288,28 +280,11 @@ torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B)
     // output = output.to(torch::kCUDA);
     float* C_ptr = (float*)output.data_ptr();
 
-    #ifdef DEBUG
-        std::cout << "output.sizes(): " << output.sizes() << std::endl;
-        std::cout << "batch_size: " << batch_size << std::endl;
-        std::cout << "A: " << std::endl << A << std::endl;
-        std::cout << "B: " << std::endl << B << std::endl;
-        std::cout << "m_org: " << m_org << std::endl;
-        std::cout << "k: " << k << std::endl;
-        std::cout << "n_org: " << n_org << std::endl;
-    #endif
-
-    // std::cout << "start ltmatmul" << std::endl;
-    //TODO:fix here
     size_t workspaceSize = 1024 * 1024 * 32;
     LtMatmul(batch_size, n, m, k, 
                 k*n, m*k, m*n,
                 B_ptr, A_ptr, C_ptr, workspaceSize, 1);
 
-    #ifdef DEBUG
-        std::cout << "A: " << std::endl << A << std::endl;
-        std::cout << "B: " << std::endl << B << std::endl;
-        std::cout << "output: " << std::endl << output << std::endl;
-    #endif
     output = output.slice(-2, 0, m_org).slice(-1, 0, n_org);
 
     return output;

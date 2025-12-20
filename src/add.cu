@@ -22,12 +22,11 @@ torch::Tensor Add(torch::Tensor &a, torch::Tensor &b)
     check_tensor_on_cuda(a, "a", __func__);
     check_tensor_on_cuda(b, "b", __func__);
 
-    // Allocate the host input vector A, B, and C
     int numElements = a.numel();
 
     a = a.contiguous();
     b = b.contiguous();
-    
+
     float* a_ptr = (float*)a.data_ptr();
     float* b_ptr = (float*)b.data_ptr();
 
@@ -35,10 +34,6 @@ torch::Tensor Add(torch::Tensor &a, torch::Tensor &b)
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     AddKernel<<<blocksPerGrid, threadsPerBlock>>>(a_ptr, b_ptr, numElements);
-
-    #ifdef DEBUG
-        std::cout << "output: " << std::endl << a << std::endl;
-    #endif
 
     return a;
 }
@@ -57,7 +52,6 @@ torch::Tensor Mul(torch::Tensor &a, torch::Tensor &b)
     check_tensor_on_cuda(a, "a", __func__);
     check_tensor_on_cuda(b, "b", __func__);
 
-    // Allocate the host input vector A, B, and C
     int numElements = a.numel();
     a = a.contiguous();
     b = b.contiguous();
@@ -65,14 +59,9 @@ torch::Tensor Mul(torch::Tensor &a, torch::Tensor &b)
     float* a_ptr = (float*)a.data_ptr();
     float* b_ptr = (float*)b.data_ptr();
 
-    // Launch the Vector Add CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     MulKernel<<<blocksPerGrid, threadsPerBlock>>>(a_ptr, b_ptr, numElements);
-
-    #ifdef DEBUG
-        std::cout << "output: " << std::endl << a << std::endl;
-    #endif
 
     return a;
 }
@@ -91,7 +80,6 @@ torch::Tensor Sub(torch::Tensor &a, torch::Tensor &b)
     check_tensor_on_cuda(a, "a", __func__);
     check_tensor_on_cuda(b, "b", __func__);
 
-    // Allocate the host input vector A, B, and C
     int numElements = a.numel();
     a = a.contiguous();
     b = b.contiguous();
@@ -99,14 +87,9 @@ torch::Tensor Sub(torch::Tensor &a, torch::Tensor &b)
     float* a_ptr = (float*)a.data_ptr();
     float* b_ptr = (float*)b.data_ptr();
 
-    // Launch the Vector Add CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     SubKernel<<<blocksPerGrid, threadsPerBlock>>>(a_ptr, b_ptr, numElements);
-
-    #ifdef DEBUG
-        std::cout << "output: " << std::endl << a << std::endl;
-    #endif
 
     return a;
 }

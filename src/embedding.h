@@ -13,6 +13,5 @@ EmbeddingBackward(
     torch::Tensor& _grad,
     torch::Tensor& _indices,
     int64_t num_weights,
-    int64_t padding_idx //, 
-    //bool scale_grad_by_freq
+    int64_t padding_idx 
 );

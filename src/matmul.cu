@@ -13,7 +13,6 @@ using namespace torch;
  * @return void
  * @note 
  * https://github.com/hova88/CUDA-MatMul-Practice/tree/main
- * @attention TODO: to use shared memory
 **/
 __global__ void MatmulKernel(
     const float* a, 
@@ -32,12 +31,6 @@ __global__ void MatmulKernel(
 
         for (int i = 0; i < k; ++i) {
             sum += a[row * k + i] * b[i * n + col%n + col/n*k*n];
-            #ifdef DEBUG
-            int batch = row/m;    // same a and b.
-            printf("i:%d, batch:%d,(row,col)=(%d,%d): a[%d]:%f, b[%d]:%f, sum[%d]:%f\n",\
-                        i,batch,row,col, row * k + i,float(a[row * k + i]),\
-                        i * n + col%n + col/n*k*n,float(b[i * n + col%n + col/n*k*n]),row * n + col%n,float(sum));
-            #endif
         }
         // C = α*(A@B)+β*C
         c[row * n + col%n] = sum + c[row * n + col%n];
@@ -57,9 +50,7 @@ torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B)
     int k = _A.size(-1);
     int n = _B.size(-1);
     int batch_size = _A.numel()/(m*k);
-    //std::cout << "batch_size:" << batch_size << ",m:" << m << ",k:" << k << ",n:" << n <<  std::endl;
 
-    //TODO: if _A is not eaual to AType, return.
     check_tensor_on_cuda(_A, "A", __func__);
     check_tensor_on_cuda(_B, "B", __func__);
 
@@ -77,21 +68,12 @@ torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B)
     // output = output.to(torch::kCUDA);
     float* C_ptr = (float*)out.data_ptr();
 
-    #ifdef DEBUG
-        std::cout << "A: " << std::endl << A << std::endl;
-        std::cout << "B: " << std::endl << B << std::endl;
-    #endif
-
     // Invoke kernel
     dim3 dimBlock(BLOCK_SIZE,BLOCK_SIZE);
     dim3 dimGrid((batch_size*m+BLOCK_SIZE-1)/ BLOCK_SIZE, (batch_size*n+BLOCK_SIZE-1)/ BLOCK_SIZE);
     MatmulKernel<<<dimGrid, dimBlock>>>(A_ptr,B_ptr,C_ptr,m,n,k,batch_size);
 
     if(A.dim()==4)  out = out.view({A.size(0),-1,m,n});
-
-    #ifdef DEBUG
-        std::cout << "out: " << std::endl << out << std::endl;
-    #endif
 
     return out;
 }
