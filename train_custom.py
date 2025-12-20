@@ -341,8 +341,8 @@ def train():
                         seed=seed,
                         vocab_size=32000,
                         num_blocks=6,
-                        hidden_size =512,
-                        num_heads=8) #TODO remove num_Blocks
+                        hidden_size=512,
+                        num_heads=8)
     model = GPT2(config)
     model_size = sum(t.numel() for t in model.parameters())
     print(f"model size: {model_size/10**6:.2f}M params")

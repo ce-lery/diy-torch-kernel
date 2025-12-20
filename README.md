@@ -37,6 +37,10 @@ bash scripts/build.sh
 
 Please run as follows.
 ```
+cd exampels/pretrain
+bash dataset.sh
+bash tokenizer.sh
+bash train.sh
 ```
 
 
@@ -48,7 +52,7 @@ Please run as follows.
 bash scripts/test.sh
 ``` -->
 
-python
+Please run as follows.
 
 ```bash
 uv sync
