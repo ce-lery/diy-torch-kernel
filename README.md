@@ -2,8 +2,8 @@
 
 ## Overview
 
-This repository is self-made torch cuda kernel library.
-If you interested in the details of this repository, please refere [here]().
+This repository is self-made torch cuda kernel library.  
+If you interested in the details of this repository, please refere [here](https://zenn.dev/selllous/articles/diy_llm_kernel).
 
 ## Getting Started
 
