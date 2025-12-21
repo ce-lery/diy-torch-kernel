@@ -11,10 +11,10 @@ import os
 from torch_custom.nn import Dropout, Dyt 
 from torch_custom.math import Sum
 from torch_custom.gpt import FeedForward, AttentionHead, MultiheadAttention ,Block, Embeddings,GPT2Config,GPT2
-from tests.python_diy.util import (FeedForwardAnswer,ATConfig,
+from tests.python.util import (FeedForwardAnswer,ATConfig,
                                    AttentionHeadAnswer, MultiheadAttentionAnswer, BlockAnswer,
                                    EmbeddingsAnswer)
-from tests.python_diy.gpt2_fp32 import GPT2Answer, GPT2ConfigAnswer
+from tests.python.gpt2_fp32 import GPT2Answer, GPT2ConfigAnswer
 from torch_custom.optim import AdamW, Sgd
 from torch import optim
 

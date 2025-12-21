@@ -14,7 +14,7 @@ from torch_custom.math import Sum
 from torch_custom.tensor import spy 
 logger = logging.getLogger(__name__)
 
-from tests.python_diy.util import DyTAnswer, scaled_dot_product_attention
+from tests.python.util import DyTAnswer, scaled_dot_product_attention
 
 import torch.nn.functional as F
 
