@@ -10,7 +10,7 @@ import time
 from typing import Any, Optional, Tuple
 from torch_custom_kernel import add_forward,sum_batchwise
 
-# from diy_torch_kernel import (fp8_add_forward, fp8_add_e5m2_cpp, fp8_sum_batchwise_e5m2)
+# from diy_torch_kernel import *
 
 # class _view(torch.autograd.Function):
 #     """
@@ -24,7 +24,7 @@ from torch_custom_kernel import add_forward,sum_batchwise
 #         shape: torch.Size
 #         #chain_weight: torch.Tensor
 #     ):
-#         print("fp8_view_forward")
+#         print("view_forward")
 #         assert  (torch.all(~(torch.isnan(x.data)))), "`nan` is included."
 
 #         chain_weight = nn.Parameter(torch.randn(1))
@@ -40,12 +40,12 @@ from torch_custom_kernel import add_forward,sum_batchwise
 
 #     @staticmethod
 #     def backward(ctx, dout):
-#         print("fp8_view_backward")
+#         print("view_backward")
 #         assert  (torch.all(~(torch.isnan(dout.data)))), "`nan` is included."
 
 #         chain_weight = ctx.saved_tensors
 
-#         dout = dout.to(torch.float8_e5m2)
+#         dout = dout.to(torch.float32)
 
 #         dout = dout.contiguous()
 #         dx = dout.view(ctx.shape)
@@ -91,7 +91,7 @@ from torch_custom_kernel import add_forward,sum_batchwise
 
 #         chain_weight = ctx.saved_tensors
 
-#         dout = dout.to(torch.float8_e5m2)
+#         dout = dout.to(torch.float32)
 
 #         dx = dout.transpose(ctx.dim0, ctx.dim1)
 #         dx = dx.contiguous()
