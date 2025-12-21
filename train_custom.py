@@ -164,7 +164,7 @@ def plot_losses(epochs_seen, tokens_seen, train_losses, val_losses):
     ax2.set_xlabel("Tokens seen")
 
     fig.tight_layout()  # Adjust layout to make room
-    plt.savefig(f"./results/loss-plot-custom_{(tokens_seen)}.pdf")
+    plt.savefig(f"./results/loss-plot-custom.pdf")
     # plt.show()
 
 
