@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: Dockerfile
     volumes:
-      - ./:/workspace/gpt-cuda-kernel-diy/
+      - ./:/workspace/diy-torch-kernel/
     deploy:
       resources:
         reservations:
