@@ -185,14 +185,12 @@ void LtMatmul(
 {
     void *workspace;
     float *Cdev=nullptr;
-    cudaStream_t stream;
     cublasLtHandle_t ltHandle;
     // float *AscaleDev=nullptr, *BscaleDev=nullptr, *CscaleDev=nullptr, *DscaleDev=nullptr, *DamaxDev=nullptr;
 
     /*** create workspace **/
     checkCublasStatus(cublasLtCreate(&ltHandle));
     checkCudaStatus(cudaMalloc(&workspace, workspaceSize));
-    checkCudaStatus(cudaStreamCreate(&stream));
 
     /*** Matmul ***/
     LtCompute(ltHandle,
@@ -204,16 +202,10 @@ void LtMatmul(
                  Ddev, m,
                  workspace, workspaceSize);
 
-    /*** Stream Synchronize ***/
-    checkCudaStatus(cudaStreamSynchronize(stream));
-
     //TODO: fix here (Don't release ltHandle here)
     checkCublasStatus(cublasLtDestroy(ltHandle));
 
     checkCudaStatus(cudaFree(workspace));
-
-    //TODO: fix here (Don't release stream here)
-    checkCudaStatus(cudaStreamDestroy(stream));
 
     return;
 }
@@ -236,25 +228,25 @@ torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B)
     // torch::Tensor B = _B.transpose(0,1).contiguous();
     torch::Tensor B = _B.contiguous();
 
-    if(A.size(-1)%16!=0 || A.size(-2)%16!=0){
-        int pad_w = ((_A.size(-1)%16)!=0)? 16 - _A.size(-1)%16 : 0;
-        int pad_h = ((_A.size(-2)%16)!=0)? 16 - _A.size(-2)%16 : 0;
-        A = torch::nn::functional::pad(
-            A, torch::nn::functional::PadFuncOptions({0, pad_w, 0, pad_h}).mode(torch::kConstant)
-        );
-        m = m+pad_h;
-        k = k+pad_w;
-    }
+    // if(A.size(-1)%16!=0 || A.size(-2)%16!=0){
+    //     int pad_w = ((_A.size(-1)%16)!=0)? 16 - _A.size(-1)%16 : 0;
+    //     int pad_h = ((_A.size(-2)%16)!=0)? 16 - _A.size(-2)%16 : 0;
+    //     A = torch::nn::functional::pad(
+    //         A, torch::nn::functional::PadFuncOptions({0, pad_w, 0, pad_h}).mode(torch::kConstant)
+    //     );
+    //     m = m+pad_h;
+    //     k = k+pad_w;
+    // }
 
-    if(B.size(-1)%16!=0 || B.size(-2)%16!=0){
-        int pad_w = ((_B.size(-1)%16)!=0)? 16 - _B.size(-1)%16 : 0;
-        int pad_h = ((_B.size(-2)%16)!=0)? 16 - _B.size(-2)%16 : 0;
-        B = torch::nn::functional::pad(
-            B, torch::nn::functional::PadFuncOptions({0, pad_w, 0, pad_h}).mode(torch::kConstant)
-        );
-        k = (k%16!=0)? k+pad_h : k;    // If added in A's padding, not add.
-        n = n+pad_w;
-    }
+    // if(B.size(-1)%16!=0 || B.size(-2)%16!=0){
+    //     int pad_w = ((_B.size(-1)%16)!=0)? 16 - _B.size(-1)%16 : 0;
+    //     int pad_h = ((_B.size(-2)%16)!=0)? 16 - _B.size(-2)%16 : 0;
+    //     B = torch::nn::functional::pad(
+    //         B, torch::nn::functional::PadFuncOptions({0, pad_w, 0, pad_h}).mode(torch::kConstant)
+    //     );
+    //     k = (k%16!=0)? k+pad_h : k;    // If added in A's padding, not add.
+    //     n = n+pad_w;
+    // }
 
     A = A.contiguous();
     B = B.transpose(-2,-1).contiguous();
@@ -285,7 +277,7 @@ torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B)
                 k*n, m*k, m*n,
                 B_ptr, A_ptr, C_ptr, workspaceSize, 1);
 
-    output = output.slice(-2, 0, m_org).slice(-1, 0, n_org);
+    // output = output.slice(-2, 0, m_org).slice(-1, 0, n_org);
 
     return output;
 }
