@@ -2,8 +2,6 @@
 #include <stdio.h>
 #include <vector>
 #include <cuda_runtime.h>
-#include <cuda_fp8.h>
-#include <cuda_bf16.h>
 #include <torch/extension.h>
 #include "utility.h"
 
@@ -19,19 +17,19 @@
  * @note 
  * https://en.wikipedia.org/wiki/Error_function#Bounds_and_Numerical_approximations
 **/
-__device__ __forceinline__ float erf_kernel(float x) 
+__device__ __forceinline__ float Erf(float x) 
 {
-    float abs_x = abs(float(x));
-    float p = (0.47047);
-    float a1 = (0.3480242);
-    float a2 = (-0.0958798);
-    float a3 = (0.7478556);
-    float t = 1 / (1 + p * abs_x);
+    constexpr float p = 0.47047f;
+    constexpr float a1 = 0.3480242f;
+    constexpr float a2 = -0.0958798f;
+    constexpr float a3 = 0.7478556f;
+    float abs_x = abs(x);
+    float t = 1.0f / (1.0f + p * abs_x);
 
-    float erf_x = (1) - (a1*t + a2*t*t + a3*t*t*t)*expf(-1*abs_x*abs_x);
+    float erf_x = (1.0f) - (a1*t + a2*t*t + a3*t*t*t)*expf(-1.0f*abs_x*abs_x);
 
-    if(x>=(0))    return (erf_x);
-    else          return (-1)*(erf_x);
+    if(x>=(0.0f))    return (erf_x);
+    else          return (-1.0f)*(erf_x);
 }
 
 /**
@@ -42,12 +40,12 @@ __device__ __forceinline__ float erf_kernel(float x)
  * $$
  * @note 
 **/
-__global__ void GeluForwardKernel(const float *x, float *out, int numElements)
+__global__ void GeluForwardKernel(float *x, float *out, int numElements)
 {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (i < numElements) {
-        out[i] = x[i] * (0.5) * ((1) + erf_kernel(x[i] / (1.41421356)));
+        out[i] = x[i] * (0.5f) * ((1.0f) + Erf(x[i] / (1.41421356f)));
     }
 }
 
@@ -57,16 +55,15 @@ torch::Tensor GeluForward(const torch::Tensor& _x)
     check_tensor_on_cuda(_x, "x", __func__);
 
     int numElements = _x.numel();
-    // std::cout << m <<" "<< n << std::endl;
 
     torch::Tensor x = _x.contiguous();
-    float* x_ptr = (float*)x.data_ptr();
-
     auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
     torch::Tensor out = torch::empty_like(x, options);
+
+    float* x_ptr = (float*)x.data_ptr();
     float* out_ptr = (float*)out.data_ptr();
 
-    // Launch the Vector Add CUDA Kernel
+    // Launch CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     GeluForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr, out_ptr, numElements);
@@ -93,10 +90,10 @@ __global__ void GeluBackwardKernel(
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (i < numElements) {
-        float cdf =  (0.5) * ((1) + erf_kernel(x[i] / (1.41421356)));
+        float cdf =  (0.5f) * ((1.0f) + Erf(x[i] / (1.41421356f)));
         // float pdf = exp_kernel((-0.5)*x[i]*x[i]) / ((1.41421356)*(1.7724538509055));
-        float tmp = float(((-0.5)*x[i]*x[i]));
-        float pdf = (expf(tmp))/((1.41421356)*(1.7724538509055));
+        float tmp = float(((-0.5f)*x[i]*x[i]));
+        float pdf = (expf(tmp))/((1.41421356f)*(1.7724538509055f));
         out[i] = grad[i] * (cdf +  x[i]*pdf);
     }
 }
