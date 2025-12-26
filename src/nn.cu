@@ -157,29 +157,29 @@ __global__ void CrossEntropyLossForwardKernel(
     int i = blockDim.x * blockIdx.x + threadIdx.x;
     
     // log_probs = torch.log(torch.softmax(predictions, dim=1))
-    if(i < numElements && i%numColumns==0){
+    if(i < numElements && i % numColumns == 0){
         // max
         float max_val = -INFINITY;
         for(int k=0; k<numColumns; k++){
-            max_val = fmaxf(max_val, float(x[i+k]));
+            max_val = fmaxf(max_val, x[i+k]);
         }
         
         // exp(x - max) normalization
         for(int k=0; k<numColumns; k++){
-            x[i+k] = (expf(float(x[i+k]) - max_val));
+            x[i+k] = (expf(x[i+k] - max_val));
         }
     }
 
     if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
-        float buf = 0;
+        float buf = 0.0f;
         for(int k=0;k<numColumns;k++){
-            buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
+            buf = (k==0) ? x[i+k] : buf+x[i+k];
         }
         //for i in range(batch_size):
         //      probabilities[i] = log_probs[i, targets[i]]
         //loss = -probabilities.mean()
-        float tmp = -1*logf(float(x[i+target_idx[i/numColumns]]) / (buf+1e-8)) / (float(numElements/numColumns-ignore_cnt)+1e-8);
-        atomicAdd(&loss[0],tmp);
+        float tmp = -1.0f*logf(x[i+target_idx[i/numColumns]] / (buf+1.0e-8f)) / (numElements/numColumns-ignore_cnt+1.0e-8f);
+        atomicAdd(&loss[0],tmp);    //TODO: fix here
     }
 }
 
@@ -252,12 +252,12 @@ __global__ void CrossEntropyLossBackwardKernel(
     // so exp(X) is unneccesary. 
 
     if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
-        float buf = 0;
+        float buf = 0.0f;
         for(int k=0;k<numColumns;k++){
             buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
         }
         for(int k=0;k<numColumns;k++){
-            x[i+k] /= (buf+1e-8);   // 1e-8 is epsilon
+            x[i+k] /= (buf+1.0e-8f);   // 1e-8 is epsilon
         }
 
         /*** backward ***/
@@ -267,14 +267,14 @@ __global__ void CrossEntropyLossBackwardKernel(
         }
 
         //softmax(x)-1 when target_idx is 1 
-        grad_input[i+target_idx[i/numColumns]] -= (1);
+        grad_input[i+target_idx[i/numColumns]] -= (1.0f);
 
         //for(int k=0;k<numColumns;k++){
         //    grad_input[i+k] /= (numRows-ignore_cnt);
         //}
         int denominator = numRows-ignore_cnt;
         if(denominator > 0){
-            float scale = (1.0/float(denominator));
+            float scale = (1.0f/float(denominator));
             for(int k=0;k<numColumns;k++){
                 grad_input[i+k] *= scale;
             }
