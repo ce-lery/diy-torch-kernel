@@ -650,12 +650,12 @@ __global__ void SoftmaxForwardKernel(
             x[i+k] = (expf(float(x[i+k])-max_val));
         }
 
-        float buf = 0;
+        float buf = 0.0f;
         for(int k=0;k<numColumns;k++){
             buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
         }
         for(int k=0;k<numColumns;k++){
-            x[i+k] /= (buf+1e-8);   // 1e-8 is epsilon
+            x[i+k] /= (buf+1.0e-8f);   // 1e-8 is epsilon
         }
     }
 }

@@ -24,10 +24,10 @@ class Net(nn.Module):
         super(Net, self).__init__()
         self.condition = condition
         if(condition=="custom"):
-            self.linear = Linear(2048, 2048).to(torch.float32).to("cuda")
+            self.linear = Linear(2048, 2048, bias=False).to(torch.float32).to("cuda")
             self.gelu = Gelu()
         else:
-            self.linear = nn.Linear(2048, 2048).to(torch.float32).to("cuda")
+            self.linear = nn.Linear(2048, 2048, bias=False).to(torch.float32).to("cuda")
             self.gelu = nn.GELU()
 
     def forward(self, x):

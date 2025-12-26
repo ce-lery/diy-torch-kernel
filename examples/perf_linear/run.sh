@@ -17,10 +17,15 @@ export CUDA_LAUNCH_BLOCKING=1
 uv run python perf_linear.py --output_dir="./results/benchmark1/" --condition="torch"
 
 
-nsys profile -w true -t cuda,nvtx,osrt,cudnn,cublas -s cpu -o results/nsight_report_custom -f true -x true --export=sqlite \
+nsys profile -w true -t cuda,nvtx,osrt,cudnn,cublas -s cpu -o results/nsight_perf_linear_custom -f true -x true --export=sqlite \
 uv run python perf_linear.py --output_dir="./results/benchmark1/" --condition="custom"
 
-nsys profile -w true -t cuda,nvtx,osrt,cudnn,cublas -s cpu -o results/nsight_report_torch -f true -x true --export=sqlite \
+nsys profile -w true -t cuda,nvtx,osrt,cudnn,cublas -s cpu -o results/nsight_perf_linear_torch -f true -x true --export=sqlite \
 uv run python perf_linear.py --output_dir="./results/benchmark1/" --condition="torch"
+
+chmod 777 results
+cd results
+chmod 777 nsight_*
+cd -
 
 set -x
