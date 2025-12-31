@@ -331,33 +331,26 @@ torch::Tensor CrossEntropyLossBackward(
     return grad_input;
 }
 
-
-__global__ void SetupRandomKernel(curandState *state, 
-                                    uint32_t seed,
-                                    uint64_t offset)
-{
-    int i = threadIdx.x + blockIdx.x * blockDim.x;
-    /* Each thread gets same seed, a different sequence
-       number, no offset */
-    curand_init(seed, i, offset, &state[i]);
-}
-
 __global__ void DropoutForwardKernel(
 	float* x,
 	float* mask,
-	curandState *state,
 	int numElements,
 	float dropout_ratio,
-	bool train
+	bool train,
+    uint32_t seed,
+    uint64_t offset
 )
 {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
 	
 	if(train && i < numElements){
-		// implement for train
-		curandState localState = state[i];
+        // implement for train
+
+        curandStatePhilox4_32_10_t state;
+        curand_init(seed, i, offset, &state);
+
 		// create random data
-		float random = curand_uniform(&localState);
+		float random = curand_uniform(&state);
 
 		mask[i] = (random>dropout_ratio)?(1.0f):(0.0f); 
 		x[i] = (dropout_ratio!=1) ? (x[i] * mask[i] / (1.0f - dropout_ratio)) : 0;
@@ -389,15 +382,15 @@ torch::Tensor DropoutForward(
     float* x_ptr = (float*)x.data_ptr();
     float* mask_ptr = (float*)mask.data_ptr();
 
-    curandState *state;
-    cudaMalloc((void **)&state, numElements*sizeof(curandState));
+    //curandState *state;
+    //cudaMalloc((void **)&state, numElements*sizeof(curandState));
 
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements+ threadsPerBlock - 1) / threadsPerBlock;
-    SetupRandomKernel<<<blocksPerGrid, threadsPerBlock>>>(state,seed,offset);
-    DropoutForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,mask_ptr,state,numElements,dropout_ratio,train);
+    //SetupRandomKernel<<<blocksPerGrid, threadsPerBlock>>>(state,seed,offset);
+    DropoutForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,mask_ptr,numElements,dropout_ratio,train,seed,offset);
 
-    cudaFree(state);
+    //cudaFree(state);
 
     return x;
 }
@@ -557,9 +550,9 @@ __global__ void DytBackwardKernel(
             float tanh_ax = tanhf(alpha[0]*x[i+k*numColumns]);
 
             //grad_x
-            grad_x[i+k*numColumns] = alpha[0]*((1)-tanh_ax*tanh_ax)*g_r;
+            grad_x[i+k*numColumns] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
             //grad_alpha
-            atomicAdd(&grad_alpha[0], x[i+k*numColumns]*((1)-tanh_ax*tanh_ax)*g_r);
+            atomicAdd(&grad_alpha[0], x[i+k*numColumns]*((1.0f)-tanh_ax*tanh_ax)*g_r);
         }
     }
 }
