@@ -406,7 +406,7 @@ __global__ void DropoutBackwardKernel
     int i = threadIdx.x + blockIdx.x * blockDim.x;
 
 	if(i < numElements){
-		dout[i] = dout[i]*mask[i] / ((1) - (dropout_ratio));
+		dout[i] = dout[i]*mask[i] / ((1.0f) - (dropout_ratio));
 	}
 	
 }
@@ -431,9 +431,6 @@ torch::Tensor DropoutBackward(
     float* dout_ptr = (float*)dout.data_ptr();
     float* mask_ptr = (float*)mask.data_ptr();
 
-    curandState *devStates;
-    cudaMalloc((void **)&devStates, numElements*sizeof(curandState));
-
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements+ threadsPerBlock - 1) / threadsPerBlock;
     DropoutBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(dout_ptr,
@@ -441,7 +438,6 @@ torch::Tensor DropoutBackward(
                                                 dropout_ratio,
                                                 numElements);
 
-    cudaFree(devStates);
 
     return dout;
 }
@@ -462,13 +458,10 @@ __global__ void DytForwardKernel(
     if(i < numElements){
         // x = torch.tanh(self.alpha * x)
         out[i] = tanhf(x[i]*alpha[0]);
-    }
 
-    // return x * self.weight + self.bias
-    if(i < numElements && i/numColumns==0){
-        for(int k=0;k<numElements/numColumns;k++){
-            out[i+k*numColumns] = out[i+k*numColumns]*weight[i%numColumns]+bias[i%numColumns];
-        }
+        // return x*self.weight + self.bias
+        int column = i%numColumns;
+        out[i] = out[i]*weight[column]+bias[column];
     }
 }
 
