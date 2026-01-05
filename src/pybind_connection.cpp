@@ -10,6 +10,8 @@
 #include "nn.h"
 #include "sdpa.h"
 #include "add.h"
+#include "matmul.h"
+
 
 namespace py = pybind11;
 
@@ -451,6 +453,51 @@ py::object SumBatchwiseWrapper(py::handle x)
     return py::cast(std::move(out_tsr));
 }
 
+py::object SumRowwiseWrapper(py::handle x)
+{
+    torch::Tensor x_tsr = x.cast<torch::Tensor>();
+    torch::Tensor out_tsr;
+
+    out_tsr = SumRowwise(x_tsr);
+
+    return py::cast(std::move(out_tsr));
+}
+
+py::object SumColumnwiseWrapper(py::handle x)
+{
+    torch::Tensor x_tsr = x.cast<torch::Tensor>();
+    torch::Tensor out_tsr;
+
+    out_tsr = SumColumnwise(x_tsr);
+
+    return py::cast(std::move(out_tsr));
+}
+
+py::object MatmulWrapper(
+    py::handle a, 
+    py::handle b,
+    bool broadcastA,
+    bool broadcastB,
+    bool transposeA,
+    bool transposeB
+)
+{
+    torch::Tensor a_tsr = a.cast<torch::Tensor>();
+    torch::Tensor b_tsr = b.cast<torch::Tensor>();
+    torch::Tensor out_tsr;
+
+    out_tsr = Matmul(
+        a_tsr, 
+        b_tsr,
+        broadcastA,
+        broadcastB,
+        transposeA,
+        transposeB
+    );
+
+    return py::cast(std::move(out_tsr));
+}
+
 //https://pybind11.readthedocs.io/en/stable/basics.html
 PYBIND11_MODULE(torch_custom_kernel, m)
 {
@@ -593,6 +640,23 @@ PYBIND11_MODULE(torch_custom_kernel, m)
     m.def("sum_batchwise", 
         &SumBatchwiseWrapper, 
         py::arg("x")
+    );
+    m.def("sum_rowwise", 
+        &SumRowwiseWrapper, 
+        py::arg("x")
+    );
+    m.def("sum_columnwise", 
+        &SumColumnwiseWrapper, 
+        py::arg("x")
+    );
+    m.def("matmul_forward", 
+        &MatmulWrapper, 
+        py::arg("a"),
+        py::arg("b"),
+        py::arg("broadcastA"),
+        py::arg("broadcastB"), 
+        py::arg("transposeA"),
+        py::arg("transposeB")
     );
     // return m.ptr();
 

@@ -1,0 +1,31 @@
+#! /bin/bash
+
+# set log
+mkdir -p results/log/$(basename "$0" .sh)
+log=results/log/$(basename "$0" .sh)/$(date +%Y%m%d_%H%M%S).log
+exec &> >(tee -a $log)
+set -x
+
+# please run "cd example/fp8_linear; bash run.sh"
+mkdir -p ./results/
+
+export CUDA_LAUNCH_BLOCKING=1
+
+# ref:https://dev-discuss.pytorch.org/t/using-nsight-systems-to-profile-gpu-workload/59
+
+# warmup
+uv run python perf_matmul.py  --condition="matmul_custom"
+
+
+nsys profile -w true -t cuda,nvtx,osrt,cudnn,cublas -s cpu -o results/nsight_matmul_custom -f true -x true --export=sqlite \
+uv run python perf_matmul.py  --condition="matmul_custom"
+
+nsys profile -w true -t cuda,nvtx,osrt,cudnn,cublas -s cpu -o results/nsight_matmul_pytorch -f true -x true --export=sqlite \
+uv run python perf_matmul.py  --condition="matmul_torch"
+
+chmod 777 results
+cd results
+chmod 777 nsight_*
+cd -
+
+set -x

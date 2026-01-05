@@ -32,4 +32,10 @@ inline void checkCublasStatus(cublasStatus_t status)
 //template <typename InType>
 //void MakeIdentityMatrix(std::vector<InType> &A, int n, int N);
 
-torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B);
+// torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B);
+torch::Tensor Matmul(const torch::Tensor &_A, 
+                     const torch::Tensor &_B, 
+                     bool broadcastA, 
+                     bool broadcastB,
+                     bool transposeA,
+                     bool transposeB);
