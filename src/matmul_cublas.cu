@@ -63,8 +63,7 @@ using namespace torch;
 void LtCompute(cublasLtHandle_t ltHandle,
                  int batch_size, int m, int n, int k,
                  size_t strideA, size_t strideB, size_t strideOut,
-                 const float *A, const float *B, const float *C, float *D,
-                 
+                 const float *A, const float *B, const float *bias, float *D,
                  void *workspace, size_t workspaceSize,
                  bool broadcastA = false,
                  bool broadcastB = false,
@@ -103,13 +102,14 @@ void LtCompute(cublasLtHandle_t ltHandle,
     checkCublasStatus(cublasLtMatrixLayoutCreate(&Ddesc, CUDA_R_32F, m, n, m));
 
     // Strided Batched GEMM (used for non-flash attention, equivalent to cublasGemmStridedBatchedEx)
+    // https://github.com/NVIDIA/CUDALibrarySamples/blob/master/cuBLASLt/LtHSHgemmStridedBatchSimple/sample_cublasLt_LtHSHgemmStridedBatchSimple.cu
     if (batch_size > 1) {
         checkCublasStatus(cublasLtMatrixLayoutSetAttribute(Adesc, CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &batch_size, sizeof(batch_size)));
         checkCublasStatus(cublasLtMatrixLayoutSetAttribute(Bdesc, CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &batch_size, sizeof(batch_size)));
         checkCublasStatus(cublasLtMatrixLayoutSetAttribute(Cdesc, CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &batch_size, sizeof(batch_size)));
         checkCublasStatus(cublasLtMatrixLayoutSetAttribute(Ddesc, CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT, &batch_size, sizeof(batch_size)));
 
-        // ブロードキャストの場合はストライドを0に設定
+        // if use broadcast, set `actual_strideA` to 0 
         size_t actual_strideA = broadcastA ? 0 : strideA;
         size_t actual_strideB = broadcastB ? 0 : strideB;
 
@@ -118,6 +118,19 @@ void LtCompute(cublasLtHandle_t ltHandle,
         checkCublasStatus(cublasLtMatrixLayoutSetAttribute(Cdesc, CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET, &strideOut, sizeof(strideOut)));
         checkCublasStatus(cublasLtMatrixLayoutSetAttribute(Ddesc, CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET, &strideOut, sizeof(strideOut)));
 
+    }
+
+    // https://github1s.com/NVIDIA/TransformerEngine/blob/main/transformer_engine/common/gemm/cublaslt_gemm.cu#L318
+    if (bias != nullptr) {
+        cudaDataType_t bias_type = CUDA_R_32F; 
+        checkCublasStatus(cublasLtMatmulDescSetAttribute(
+            operationDesc, CUBLASLT_MATMUL_DESC_BIAS_DATA_TYPE, &bias_type, sizeof(bias_type)));
+        checkCublasStatus(cublasLtMatmulDescSetAttribute(
+            operationDesc, CUBLASLT_MATMUL_DESC_BIAS_POINTER, &bias, sizeof(bias)));
+        
+        cublasLtEpilogue_t epilogue = CUBLASLT_EPILOGUE_BIAS;
+        checkCublasStatus(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_EPILOGUE,
+                                &epilogue, sizeof(epilogue)));
     }
 
     cublasLtMatmulPreference_t preference = NULL;
@@ -137,7 +150,7 @@ void LtCompute(cublasLtHandle_t ltHandle,
     }
 
     const float alpha_tmp=1.0f;
-    float beta_tmp=0.0f;
+    float beta_tmp = 0.0f;
     checkCublasStatus(cublasLtMatmul(ltHandle,
                                      operationDesc,
                                      &alpha_tmp,
@@ -185,6 +198,7 @@ void LtMatmul(
     size_t strideA, size_t strideB, size_t strideOut,
     float *Adev,
     float *Bdev,
+    float *bias,
     float *Ddev,
     size_t workspaceSize, int N,
     bool broadcastA = false,
@@ -194,7 +208,7 @@ void LtMatmul(
 )
 {
     void *workspace;
-    float *Cdev=nullptr;
+    // float *Cdev=nullptr;
     cublasLtHandle_t ltHandle;
 
     /*** create workspace **/
@@ -205,7 +219,7 @@ void LtMatmul(
     LtCompute(ltHandle,
                  batch_size, m, n, k,
                  strideA, strideB, strideOut,
-                 Adev, Bdev, Cdev, Ddev,
+                 Adev, Bdev, bias, Ddev,
                  workspace, workspaceSize,
                  broadcastA, broadcastB,
                  transposeA, transposeB);
@@ -216,10 +230,19 @@ void LtMatmul(
     return;
 }
 
-
+/**
+ * @brief Matmul funciton
+ * @details
+ *  Examples:
+ *      (1) out = Matmul(x, weight, bias, false, true,false,true);
+ *      (2) out = Matmul(x, weight, std::nullopt, false, true,false,true);
+ * @ref
+ *  https://github.com/pytorch/pytorch/blob/638603aafeb4d9309952250b93a447722e1be248/aten/src/ATen/cuda/CUDABlas.cpp#L1567
+ **/
 torch::Tensor Matmul(
     const torch::Tensor &_A, 
     const torch::Tensor &_B, 
+    const std::optional<torch::Tensor>& bias_opt,
     bool broadcastA, 
     bool broadcastB,
     bool transposeA,
@@ -267,16 +290,29 @@ torch::Tensor Matmul(
     else if(A.dim()==5)  output = torch::empty({_A.size(0),_A.size(1),_A.size(2),m,n}, options);
 
     // output = output.to(torch::kCUDA);
-    float* C_ptr = (float*)output.data_ptr();
+    float* D_ptr = (float*)output.data_ptr();
 
     // compute stride
     size_t strideA = broadcastA ? 0 : m*k;
     size_t strideB = broadcastB ? 0 : k*n;
 
     size_t workspaceSize = 1024 * 1024 * 4;
+
+    // extract bias
+    auto bias = bias_opt.has_value()
+        ? c10::MaybeOwned<Tensor>::borrowed(*bias_opt)
+        : c10::MaybeOwned<Tensor>::owned(std::in_place);
+    
+    float* bias_ptr = nullptr;
+    if (bias->defined()) {
+        // out.add_(*bias);
+        torch::Tensor bias_cast = *bias;
+        bias_ptr = (float*)bias_cast.data_ptr();
+    }
+
     LtMatmul(batch_size, n, m, k, 
              strideB,strideA, m*n,
-             B_ptr, A_ptr, C_ptr, workspaceSize, 1,
+             B_ptr, A_ptr, bias_ptr, D_ptr, workspaceSize, 1,
              broadcastB,broadcastA,
              transposeB,transposeA);
 

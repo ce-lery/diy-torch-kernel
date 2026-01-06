@@ -30,36 +30,24 @@ LinearForward(
     torch::Tensor x = _x.contiguous();
     torch::Tensor weight = _weight.contiguous();
 
-    auto bias = bias_opt.has_value()
-        ? c10::MaybeOwned<Tensor>::borrowed(*bias_opt)
-        : c10::MaybeOwned<Tensor>::owned(std::in_place);
+    // auto bias = bias_opt.has_value()
+    //     ? c10::MaybeOwned<Tensor>::borrowed(*bias_opt)
+    //     : c10::MaybeOwned<Tensor>::owned(std::in_place);
 
     // out = at::Matmul_out(out, x, weight.t());
-    // weight broadcast to x.size
-    // torch::Tensor weight_cast = torch::broadcast_to(weight, {x.size(0), weight.size(0), weight.size(1)});
-    // int k = weight.size(-2);
-    // int n = weight.size(-1);
-    // weight = weight.transpose(-1,-2).reshape({1,-1});
-    // weight = weight.expand({x.numel()/(x.size(-1)*x.size(-2)),-1});
-    // //TODO: can exchange reshape to view? reshape creates copy tensor, is that correct?
-    // if(x.dim()==2)         weight = weight.reshape({n,k});
-    // else if(x.dim()==3)    weight = weight.reshape({x.size(0),n,k});
-    // else if(x.dim()==4)    weight = weight.reshape({x.size(0),x.size(1),n,k});
+    out = Matmul(x, weight, bias_opt, false, true,false,true);
 
-    // torch::Tensor weight_t = weight.t().contiguous();
-    out = Matmul(x, weight, false, true,false,true);
-
-    if (bias->defined()) {
-        // out.add_(*bias);
-        torch::Tensor bias_cast = *bias;
-        // extend bias aboud batch direction
-        // TODO: remove here's broadcast, and broadcast in cuda ?
-        if(x.dim()==2)         bias_cast = bias_cast.expand({x.size(0),bias_cast.size(-1)});
-        else if(x.dim()==3)    bias_cast = bias_cast.expand({x.size(0),x.size(1),bias_cast.size(-1)});
-        else if(x.dim()==4)    bias_cast = bias_cast.expand({x.size(0),x.size(1),x.size(2),bias_cast.size(0)});
-        // TODO. fix here
-        out = Add(out, bias_cast);
-    }
+    // if (bias->defined()) {
+    //     // out.add_(*bias);
+    //     torch::Tensor bias_cast = *bias;
+    //     // extend bias aboud batch direction
+    //     // TODO: remove here's broadcast, and broadcast in cuda ?
+    //     if(x.dim()==2)         bias_cast = bias_cast.expand({x.size(0),bias_cast.size(-1)});
+    //     else if(x.dim()==3)    bias_cast = bias_cast.expand({x.size(0),x.size(1),bias_cast.size(-1)});
+    //     else if(x.dim()==4)    bias_cast = bias_cast.expand({x.size(0),x.size(1),x.size(2),bias_cast.size(0)});
+    //     // TODO. fix here
+    //     out = Add(out, bias_cast);
+    // }
 
     return out;
 }
@@ -90,20 +78,12 @@ LinearBackward(
     torch::Tensor dout = _dout.contiguous();
 
     if (output_mask[0]) {
-        // int k = weight.size(-2);
-        // int n = weight.size(-1);
-        // weight = weight.reshape({1,-1});
-        // weight = weight.expand({x.numel()/(x.size(-1)*x.size(-2)),-1});
-        // //TODO: can exchange reshape to view? reshape creates copy tensor, is that correct?
-        // if(x.dim()==2)         weight = weight.reshape({k,n});
-        // else if(x.dim()==3)    weight = weight.reshape({x.size(0),k,n});
-        // else if(x.dim()==4)    weight = weight.reshape({x.size(0),x.size(1),k,n});
         //dx([N, infeatures]) = dout([N, out_features]) @ weight([out_feature, in_features])
-        dx = Matmul(dout, weight, false, true,false,false);
+        dx = Matmul(dout, weight, std::nullopt, false, true,false,false);
     }
     if (output_mask[1]) {
         //dweight([out_feature, infeatures]) = dout.T([out_features, N]) @ x([N, infeatures])
-        dweight = Matmul(dout, x, false, false,true,false);
+        dweight = Matmul(dout, x, std::nullopt, false, false,true,false);
         // sum weight about batch size
         dweight = SumBatchwise(dweight);
     }

@@ -476,6 +476,7 @@ py::object SumColumnwiseWrapper(py::handle x)
 py::object MatmulWrapper(
     py::handle a, 
     py::handle b,
+    py::object bias,
     bool broadcastA,
     bool broadcastB,
     bool transposeA,
@@ -486,14 +487,29 @@ py::object MatmulWrapper(
     torch::Tensor b_tsr = b.cast<torch::Tensor>();
     torch::Tensor out_tsr;
 
-    out_tsr = Matmul(
-        a_tsr, 
-        b_tsr,
-        broadcastA,
-        broadcastB,
-        transposeA,
-        transposeB
-    );
+    if (bias.is_none()){
+        out_tsr = Matmul(
+            a_tsr, 
+            b_tsr,
+            std::nullopt,
+            broadcastA,
+            broadcastB,
+            transposeA,
+            transposeB
+        );
+    }
+    else{
+        torch::Tensor bias_tsr = bias.cast<torch::Tensor>();
+        out_tsr = Matmul(
+            a_tsr, 
+            b_tsr,
+            bias_tsr,
+            broadcastA,
+            broadcastB,
+            transposeA,
+            transposeB
+        );
+    }
 
     return py::cast(std::move(out_tsr));
 }
@@ -653,6 +669,7 @@ PYBIND11_MODULE(torch_custom_kernel, m)
         &MatmulWrapper, 
         py::arg("a"),
         py::arg("b"),
+        py::arg("bias"),
         py::arg("broadcastA"),
         py::arg("broadcastB"), 
         py::arg("transposeA"),

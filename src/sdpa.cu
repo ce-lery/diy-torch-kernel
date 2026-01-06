@@ -115,7 +115,7 @@ SdpaForward(
     v = v.contiguous();
 
     // s = q@k.transpose(-1,-2);
-    torch::Tensor w = Matmul(q, k, false,false,false,true);
+    torch::Tensor w = Matmul(q, k, std::nullopt, false,false,false,true);
 
     w = DivideSqrtKSize(w, k.size(-1));
 
@@ -127,7 +127,7 @@ SdpaForward(
     }
 
     w = SoftmaxForward(w);
-    torch::Tensor out = Matmul(w,v,false,false,false,false);
+    torch::Tensor out = Matmul(w,v,std::nullopt,false,false,false,false);
 
     return std::tuple<torch::Tensor, torch::Tensor>{out,w};
 }
@@ -155,10 +155,10 @@ SdpaBackward(
     torch::Tensor v = _v.contiguous();
 
     //dv = w.transpose(-2,-1)@dout
-    torch::Tensor dv = Matmul(w,dout,false,false,true,false);
+    torch::Tensor dv = Matmul(w,dout,std::nullopt,false,false,true,false);
     
     //dw = dout@v.transpose(-2,-1)
-    torch::Tensor dw = Matmul(dout,v,false,false,false,true);
+    torch::Tensor dw = Matmul(dout,v,std::nullopt,false,false,false,true);
     //ds = softmax_backward_4d(w,dw)
     torch::Tensor ds = SoftmaxBackward(w,dw);
 
@@ -172,10 +172,10 @@ SdpaBackward(
     ds = DivideSqrtKSize(ds, k.size(-1));
     
     //dq = ds@k
-    torch::Tensor dq = Matmul(ds,k,false,false,false,false);
+    torch::Tensor dq = Matmul(ds,k,std::nullopt,false,false,false,false);
        
     //dk = (q.transpose(-2,-1)@ds).transpose(-2,-1)
-    torch::Tensor dk = Matmul(q,ds,false,false,true,false);
+    torch::Tensor dk = Matmul(q,ds,std::nullopt,false,false,true,false);
     dk = dk.transpose(-1,-2);
 
     return std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>{dv,dq,dk};

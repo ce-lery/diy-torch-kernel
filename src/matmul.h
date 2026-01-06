@@ -35,6 +35,7 @@ inline void checkCublasStatus(cublasStatus_t status)
 // torch::Tensor Matmul(const torch::Tensor &_A, const torch::Tensor &_B);
 torch::Tensor Matmul(const torch::Tensor &_A, 
                      const torch::Tensor &_B, 
+                     const std::optional<torch::Tensor>& bias_opt,
                      bool broadcastA, 
                      bool broadcastB,
                      bool transposeA,
