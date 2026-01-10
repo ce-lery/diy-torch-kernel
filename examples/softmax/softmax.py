@@ -85,45 +85,82 @@ def softmax_backward_4d(sft,grad_out):
     print("softmax backward initial sft:\n",sft)
 
     identity = torch.eye(sft.size(-1)).view(-1,sft.size(-1)**2)
+    print(f"identity ({identity.shape}) : \n{identity}")
+
     identity = torch.cat([identity for i in range(int(sft.numel()/sft.size(-1)))], dim=0)
     identity = identity.view(sft.size(0),sft.size(1),sft.size(2),-1)
     print(f"identity ({identity.shape}) : \n{identity}")
 
-    print(f"sft ({sft.shape}):\n {sft}")
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,3])
 
     # sft_repeat = sft.repeat(1,1,1, sft.size(-1))
     # sft_repeat2 = sft.view(sft.size(0),sft.size(1),1,-1)
     d_sft = sft.unsqueeze(-2)
+    print(f"d_sft ({d_sft.shape}):\n {d_sft}")  # d_sft: torch.Size([4,1,2,1,3])
+
     # sft_repeat2 = sft_repeat2.expand(sft.size(0),sft.size(1),sft.size(2),sft.size(3),sft.size(3))
     d_sft = d_sft.expand(-1,-1,-1,sft.size(3),-1)
+    print(f"d_sft2 ({d_sft.shape}):\n {d_sft}")  # d_sft: torch.Size([4,1,2,3,3])
     d_sft = d_sft.reshape(sft.size(0),sft.size(1),sft.size(2),-1)
 
-
-    print(f"sft ({sft.shape}):\n {sft}")
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,3])
     # print(f"sft_repeat ({sft_repeat.shape}):\n {sft_repeat}")
-    print(f"sft_repeat2 ({d_sft.shape}):\n {d_sft}")
+    print(f"d_sft ({d_sft.shape}):\n {d_sft}")  # d_sft: torch.Size([4,1,2,9])
 
     #print("softmax * torch.eye(softmax.numel()):\n",sft_repeat * identity)
     #sft = sft.view(sft.size(0),sft.size(1),sft.size(2),1,sft.size(3))
     sft = sft.unsqueeze(-2)
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,1,3])
     #print("softmax.T @ softmax:\n",sft.transpose(-1,-2) @ sft)
     #print("sft_repeat * identity.shape",(sft_repeat * identity).shape)
     #print("softmax.T @ softmax shape",(sft.transpose(-1,-2) @ sft).shape)
     #print("changed shape",((sft.transpose(-1,-2) @ sft).view(sft.size(0),sft.size(1),sft.size(2),-1)).shape)
     d_sft = d_sft * identity - (sft.transpose(-1,-2) @ sft).view(sft.size(0),sft.size(1),sft.size(2),-1)   
-    print("d_sft:\n",d_sft)
+    print(f"d_sft3 ({d_sft.shape}):\n {d_sft}")
  
     grad_out = grad_out.unsqueeze(-2)
+    print(f"grad_out ({grad_out.shape}):\n {grad_out}")
 
     #print("grad_out.shape",grad_out.shape)
     #print("d_sft.shape",d_sft.shape)
-    print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) shape",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)).shape)
+    print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) shape",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)).shape) # torch.Size([4,1,2,3,3])
     print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) :\n",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)))
 
     grad_out = grad_out @ d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)
     print("grad_out:\n",grad_out.squeeze(-2))
 
     return grad_out.squeeze(-2)
+
+def softmax_backward_4d2(sft,grad_out):
+    #d_sft = d_sft * identity - (sft.transpose(-1,-2) @ sft).view(sft.size(0),sft.size(1),sft.size(2),-1)   
+    #print(f"d_sft ({d_sft.shape}):\n {d_sft}")
+
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,3])
+    d_sft = torch.empty((sft.size(0),sft.size(1),sft.size(2),sft.size(3),sft.size(3)))
+    for a in range(sft.size(0)):
+        for b in range(sft.size(1)):
+            for c in range(sft.size(2)): 
+                for i in range(sft.size(3)):
+                    for j in range(sft.size(3)):
+                        d_sft[a][b][c][i][j] = -sft[a][b][c][i]*sft[a][b][c][j]
+                        d_sft[a][b][c][i][j] += sft[a][b][c][i] if i==j else 0
+    # x[i][j] = -sft[i]*sft[j]
+    # x[i][j] + =if i==j ?  sft[i]: 0
+    print(f"out_ex ({d_sft.shape}):\n {d_sft}")
+    d_sft = d_sft.view(sft.size(0),sft.size(1),sft.size(2),-1)
+    grad_out = grad_out.unsqueeze(-2)
+    print(f"grad_out ({grad_out.shape}):\n {grad_out}")
+
+    #print("grad_out.shape",grad_out.shape)
+    #print("d_sft.shape",d_sft.shape)
+    print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) shape",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)).shape) # torch.Size([4,1,2,3,3])
+    print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) :\n",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)))
+
+    grad_out = grad_out @ d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)
+    print("grad_out:\n",grad_out.squeeze(-2))
+
+    return grad_out.squeeze(-2)
+
 
 """
 print(">>>>>>>>>>>>>>>>>>>>>> torch.softmax")
@@ -222,3 +259,30 @@ if __name__ == '__main__':
     print(softmax_sm_backward)
 
     print(torch.allclose(softmax_sm_backward, x.grad, atol=1e-03))
+
+    grad_output = torch.Tensor([[[[0,0,0],[0,0,0]]],
+                                [[[0,1,0],[0,0,0]]],
+                                [[[0,0,0],[0,0,0]]],
+                                [[[0,0,0],[0,0,0]]]])
+    print(f"grad_output ({grad_output.shape}) :\n{grad_output}")
+    print(f"softmax ({scores.shape}) :\n{scores}")
+    softmax_sm_backward2 = softmax_backward_4d2(scores.data,grad_output)
+    print(softmax_sm_backward2)
+    print(torch.allclose(softmax_sm_backward2, softmax_sm_backward, atol=1e-03))
+
+    scores = torch.Tensor([[[1.0000,0.0000,0.0000],[0.3729,0.6271,0.0000],[ 0.1006,0.2331,0.6662]],
+                       [[1.0000,0.0000,0.0000],[0.3543,0.6457,0.0000],[0.1020,0.2559,0.6421]],
+                       [[1.0000,0.0000,0.0000],[0.3729,0.6271,0.0000],[ 0.1006,0.2331,0.6662]],
+                       [[1.0000,0.0000,0.0000],[0.3543,0.6457,0.0000],[0.1020,0.2559,0.6421]]])
+    scores = scores.view(2,2,3,3)
+    print(f"softmax ({scores.shape}) :\n{scores}")
+
+    grad_output = torch.Tensor([[[0.5,1.3,2.1],[0.5,1.3,2.1],[0.5,1.3,2.1]],
+                                [[0.7,1.5,2.3],[0.7,1.5,2.3],[0.7,1.5,2.3]],
+                                [[0.7,1.5,2.3],[0.7,1.5,2.3],[0.7,1.5,2.3]],
+                                [[0.5,1.3,2.1],[0.5,1.3,2.1],[0.5,1.3,2.1]]])
+    grad_output = grad_output.view(2,2,3,3)
+    print(f"grad_output ({grad_output.shape}) :\n{grad_output}")
+    softmax_sm_backward2 = softmax_backward_4d2(scores,grad_output)
+    print(softmax_sm_backward2)
+    print(f"softmax_sm_backward2 ({softmax_sm_backward2.shape}) :\n{softmax_sm_backward2}")

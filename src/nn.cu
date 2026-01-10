@@ -10,7 +10,7 @@
 #include "nn.h"
 #include "matmul.h"
 #include "utility.h"
-
+#include "add.h"
 
 __global__ void MseLossForwardKernel(
     const float *x, 
@@ -521,31 +521,25 @@ __global__ void DytBackwardKernel(
 {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
     //https://docs.nvidia.com/cuda/cuda-math-api/cuda_math_api/group__CUDA__MATH__SINGLE.html
-    // grad_beta
     if(i < numElements && i/numColumns==0){
         for(int k=0;k<numElements/numColumns;k++){
-            grad_beta[i%numColumns] += grad_y[i+k*numColumns];
-        }
-    }
+            int idx = i+k*numColumns;
+            int tidx = i%numColumns;
 
-    // grad gamma
-    if(i < numElements && i/numColumns==0){
-        for(int k=0;k< numElements/numColumns;k++){
-            float tanh_ax = tanhf(alpha[0]*x[i+k*numColumns]);
-            grad_gamma[i%numColumns] += grad_y[i+k*numColumns]*tanh_ax;
-        }
-    }
+            // grad_beta
+            grad_beta[tidx] += grad_y[idx];
 
-    // grad_x, grad_alpha
-    if(i < numElements && i/numColumns==0){
-        for(int k=0;k<numElements/numColumns;k++){
-            float g_r = grad_y[i+k*numColumns]*gamma[i%numColumns];
-            float tanh_ax = tanhf(alpha[0]*x[i+k*numColumns]);
+            // grad gamma
+            float tanh_ax = tanhf(alpha[0]*x[idx]);
+            grad_gamma[tidx] += grad_y[idx]*tanh_ax;
+
+            // grad_x, grad_alpha
+            float g_r = grad_y[idx]*gamma[tidx];
 
             //grad_x
-            grad_x[i+k*numColumns] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            grad_x[idx] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
             //grad_alpha
-            atomicAdd(&grad_alpha[0], x[i+k*numColumns]*((1.0f)-tanh_ax*tanh_ax)*g_r);
+            atomicAdd(&grad_alpha[0], x[idx]*((1.0f)-tanh_ax*tanh_ax)*g_r);
         }
     }
 }
@@ -628,17 +622,14 @@ __global__ void SoftmaxForwardKernel(
         //float buf = 0;
         float max_val = -INFINITY;
         for(int k=0;k<numColumns;k++){
-            max_val = fmaxf(max_val, float(x[i+k]));
-        }
-
-        // exp(x - max) normalization
-        for(int k=0;k<numColumns;k++){
-            x[i+k] = (expf(float(x[i+k])-max_val));
+            max_val = fmaxf(max_val, x[i+k]);
         }
 
         float buf = 0.0f;
         for(int k=0;k<numColumns;k++){
-            buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
+            // exp(x - max) normalization
+            x[i+k] = (expf(x[i+k]-max_val));
+            buf = (k==0) ? x[i+k] : buf+x[i+k];
         }
         for(int k=0;k<numColumns;k++){
             x[i+k] /= (buf+1.0e-8f);   // 1e-8 is epsilon
@@ -668,6 +659,30 @@ torch::Tensor SoftmaxForward(torch::Tensor &x)
     return x;
 }
 
+__global__ void SoftmaxBackwardKernel(
+    float *dx, 
+    float *out, 
+    int numColumns,
+    int numElements
+)
+{
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    
+    // log_probs = torch.log(torch.softmax(predictions, dim=1))
+    if(idx < numElements){
+        int batch = idx/numColumns;
+        int row_col = numColumns*numColumns;  
+        for(int k=0;k<numColumns;k++){
+            int tidx = batch*row_col+idx%numColumns+k*numColumns;
+
+            dx[tidx] = -1.0f*out[idx]*out[batch*numColumns+k];
+            dx[tidx] += (idx==batch*numColumns+k)? out[idx]: 0.0f;
+
+            // printf("idx:%d, batch:%d, k:%d, tidx:%d, batch+k:%d, out[idx]:%f, out[batch+k]:%f -> dx[tidx]:%f\n",
+            //     idx,batch,k,tidx,batch+k,out[idx],out[batch+k],dx[tidx]);
+        }
+    }
+}
 
 torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_dout)
 {
@@ -678,30 +693,31 @@ torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_d
     torch::Tensor out = _out.contiguous();
     torch::Tensor dout = _dout.contiguous();
 
-    // create identity tensor
-    torch::Tensor identity = torch::eye(out.size(-1));
-    identity = identity.to(torch::kFloat32).to(torch::kCUDA);
-    identity = identity.view({1,-1});
-    identity = identity.expand({out.numel()/out.size(-1),-1});
-    identity = identity.view({out.size(0),out.size(1),out.size(2),-1});
+    auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
+    torch::Tensor out_ex = torch::empty({out.size(0),out.size(1),out.size(2),out.size(3),out.size(3)}, options);
 
-    out = out.unsqueeze({-2});
-    torch::Tensor out_ex = out.expand({-1,-1,-1,out.size(-1),-1});
-    out_ex = out_ex.reshape({out.size(0),out.size(1),out.size(2),-1});
+    // Launch CUDA Kernel
+    int numElements = out.numel();
+    // TODO: deal with x.dim()>=5, and x.dim()<=1;
+    int threadsPerBlock = 256;
+    int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
+    // std::cout << "out" << out << std::endl;
+    SoftmaxBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>((float*)out_ex.data_ptr(),
+                                                             (float*)out.data_ptr(),
+                                                             out.size(-1),
+                                                             numElements);
+    // std::cout << "out_ex" << out_ex << std::endl;
 
-    // d_sft = out_ex * identity - (sft.transpose(-1,-2) @ sft).view(sft.size(0),sft.size(1),sft.size(2),-1);
-    out_ex = mul(out_ex, identity);
-    torch::Tensor out_tmp = matmul(out.transpose(-1,-2), out);
-    out_tmp = out_tmp.reshape({out.size(0),out.size(1),out.size(2),-1});
-    out_ex = sub(out_ex, out_tmp);
+    out_ex = out_ex.view({out.size(0),out.size(1),out.size(2),-1});
 
     // grad_out = grad_out @ d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)
     dout = dout.unsqueeze({-2});
 
     dout = \
-        matmul(dout, out_ex.view({out_ex.size(0),out_ex.size(1),out_ex.size(2),dout.size(-1),-1}));
+        Matmul(dout, out_ex.view({out_ex.size(0),out_ex.size(1),out_ex.size(2),dout.size(-1),-1}), std::nullopt, false,false,false,false);
     dout = dout.squeeze({-2});
     out = out.squeeze({-2});
+    // std::cout << "dout" << dout << std::endl;
 
     return dout;
 }
