@@ -151,81 +151,78 @@ def softmax_backward_4d2(sft,grad_out):
     grad_out = grad_out.unsqueeze(-2)
     print(f"grad_out ({grad_out.shape}):\n {grad_out}")
 
-    #print("grad_out.shape",grad_out.shape)
     #print("d_sft.shape",d_sft.shape)
     print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) shape",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)).shape) # torch.Size([4,1,2,3,3])
     print("d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1) :\n",(d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)))
 
     grad_out = grad_out @ d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)
-    print("grad_out:\n",grad_out.squeeze(-2))
+    grad_out = grad_out.squeeze(-2)
+    print(f"grad_out ({grad_out.shape}):\n {grad_out}")
 
-    return grad_out.squeeze(-2)
+    return grad_out
 
+def softmax_backward_4d3(sft,dout):
+    #d_sft = d_sft * identity - (sft.transpose(-1,-2) @ sft).view(sft.size(0),sft.size(1),sft.size(2),-1)   
+    #print(f"d_sft ({d_sft.shape}):\n {d_sft}")
 
-"""
-print(">>>>>>>>>>>>>>>>>>>>>> torch.softmax")
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,3])
+    print(f"dout ({dout.shape}):\n {dout}")
 
-# x = torch.Tensor([[[[0.1,0.2,0.3],[0.4,0.5,0.6],[0.7,0.8,0.9]]]]).requires_grad_(True)
-x = torch.Tensor([[1,0,0],[0,1,0],[0,0,1]]).requires_grad_(True)
-#x = x.to(torch.float8_e4m3fn)
-print("x:",x)
-print("x.shape",x.shape)
+    dx = torch.empty((sft.size(0),sft.size(1),sft.size(2),sft.size(3)))
+    for a in range(sft.size(0)):
+        for b in range(sft.size(1)):
+            for c in range(sft.size(2)): 
+                for i in range(sft.size(3)):
+                    """
+                    dx[a][b][c][i] = dout[a][b][c][i]*sft[a][b][c][i] # This is same as `+sft[a][b][c][i]` in case of i==j
+                    for j in range(sft.size(3)):
+                        dx[a][b][c][i] += (-dout[a][b][c][j]*sft[a][b][c][i]*sft[a][b][c][j])
+                    """
+                    sum = 0
+                    for j in range(sft.size(3)):
+                        sum += (dout[a][b][c][j]*sft[a][b][c][j])
+                    dx[a][b][c][i] = dout[a][b][c][i]*sft[a][b][c][i] - sft[a][b][c][i]*sum
+                    
+                    
+    return dx
 
-scores = F.softmax(x,dim=-1)
-torch.Tensor.retain_grad(scores)
+def softmax_backward_4d4(sft,dout):
 
-print("scores:",scores)
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,3])
+    print(f"dout ({dout.shape}):\n {dout}") # sft: torch.Size([4,1,2,3])
 
-y = scores
+    dx = torch.empty((sft.size(0),sft.size(1),sft.size(2),sft.size(3)))
 
-print(y[0][0])
-y[0][0].backward()
+    grad = sft*dout # Hadmard Product
+    print(f"grad ({grad.shape}):\n {grad}") # sft: torch.Size([4,1,2,3])
 
-with torch.no_grad():
-    print("scores.grad:",scores.grad)
-    print("x.grad:",x.grad)
+    print(f"sft ({sft.shape}):\n {sft}")    # sft: torch.Size([4,1,2,3])
 
-print("\n>>>>>>>>>>>>>>>>>>>>>> self make masked_fill 1d backward")
-softmax = torch.Tensor([[0.5761, 0.2119, 0.2119]])
-grad_output = torch.Tensor([[1,0,0]])
-softmax_sm = softmax_backward_1d(softmax,grad_output)
-print(softmax_sm)
+    for a in range(sft.size(0)):
+        for b in range(sft.size(1)):
+            for c in range(sft.size(2)): 
+                for i in range(sft.size(3)):
+                    """
+                    dx[a][b][c][i] = dout[a][b][c][i]*sft[a][b][c][i] # This is same as `+sft[a][b][c][i]` in case of i==j
+                    for j in range(sft.size(3)):
+                        dx[a][b][c][i] += (-dout[a][b][c][j]*sft[a][b][c][i]*sft[a][b][c][j])
+                    """
+                    """
+                    sum = 0
+                    for j in range(sft.size(3)):
+                        sum += (dout[a][b][c][j]*sft[a][b][c][j])
+                    dx[a][b][c][i] = dout[a][b][c][i]*sft[a][b][c][i] - sft[a][b][c][i]*sum
+                    """
+                    # same as pytorch implementation
+                    # https://github.com/pytorch/pytorch/blob/638603aafeb4d9309952250b93a447722e1be248/aten/src/ATen/native/cuda/PersistentSoftmax.cuh#L293
+                    sum = 0
+                    for j in range(sft.size(3)):
+                        sum += (grad[a][b][c][j])
+                    dx[a][b][c][i] = grad[a][b][c][i] - sft[a][b][c][i]*sum
+                    print(f"i:{i}, dout:{grad[a][b][c][i]},out:{sft[a][b][c][i]},sum:{sum}->dx:{dx[a][b][c][i]}")
+                    
+    return dx
 
-print("\n>>>>>>>>>>>>>>>>>>>>>> self make masked_fill 2d backward")
-#softmax = torch.Tensor([[0.5761, 0.2119, 0.2119]])
-grad_output = torch.Tensor([[1,0,0],[0,0,0],[0,0,0]])
-print("softmax:\n",scores)
-softmax_sm = softmax_backward_2d(scores.data,grad_output)
-print(softmax_sm)
-
-print("\n>>>>>>>>>>>>>>>>>>>>>> self make masked_fill 3d backward")
-x = torch.Tensor([[[1,0,0],[0,1,0]],
-                  [[1,0,0],[0,1,0]]]).requires_grad_(True)
-#x = x.to(torch.float8_e4m3fn)
-print("x:",x)
-print("x.shape",x.shape)
-
-scores = F.softmax(x,dim=-1)
-torch.Tensor.retain_grad(scores)
-print("scores:",scores)
-
-y = scores
-
-print(y[0][0][0])
-y[0][0][0].backward()
-
-with torch.no_grad():
-    print("scores.grad:",scores.grad)
-    print("x.grad:",x.grad)
-
-grad_output = torch.Tensor([[[1,0,0],[0,0,0]],
-                            [[0,0,0],[0,0,0]]])
-print(f"grad_output ({grad_output.shape}) :\n{grad_output}")
-print(f"softmax ({scores.shape}) :\n{scores}")
-softmax_sm = softmax_backward_3d(scores.data,grad_output)
-print(softmax_sm)
-
-"""
 
 if __name__ == '__main__':
 
@@ -286,3 +283,27 @@ if __name__ == '__main__':
     softmax_sm_backward2 = softmax_backward_4d2(scores,grad_output)
     print(softmax_sm_backward2)
     print(f"softmax_sm_backward2 ({softmax_sm_backward2.shape}) :\n{softmax_sm_backward2}")
+
+    dout = torch.Tensor([[[0.5,1.3,2.1],[0.5,1.3,2.1],[0.5,1.3,2.1]],
+                                [[0.7,1.5,2.3],[0.7,1.5,2.3],[0.7,1.5,2.3]],
+                                [[0.7,1.5,2.3],[0.7,1.5,2.3],[0.7,1.5,2.3]],
+                                [[0.5,1.3,2.1],[0.5,1.3,2.1],[0.5,1.3,2.1]]])
+    dout = dout.view(2,2,3,3)
+    print(f"grad_output ({dout.shape}) :\n{dout}")
+    softmax_sm_backward3 = softmax_backward_4d3(scores,dout)
+    print(softmax_sm_backward3)
+    print(f"softmax_sm_backward3 ({softmax_sm_backward3.shape}) :\n{softmax_sm_backward3}")
+
+    print(torch.allclose(softmax_sm_backward2, softmax_sm_backward3, atol=1e-03))
+
+    dout = torch.Tensor([[[0.5,1.3,2.1],[0.5,1.3,2.1],[0.5,1.3,2.1]],
+                                [[0.7,1.5,2.3],[0.7,1.5,2.3],[0.7,1.5,2.3]],
+                                [[0.7,1.5,2.3],[0.7,1.5,2.3],[0.7,1.5,2.3]],
+                                [[0.5,1.3,2.1],[0.5,1.3,2.1],[0.5,1.3,2.1]]])
+    dout = dout.view(2,2,3,3)
+    print(f"grad_output ({dout.shape}) :\n{dout}")
+    softmax_sm_backward4 = softmax_backward_4d4(scores,dout)
+    print(softmax_sm_backward4)
+    print(f"softmax_sm_backward4 ({softmax_sm_backward4.shape}) :\n{softmax_sm_backward4}")
+
+    print(torch.allclose(softmax_sm_backward2, softmax_sm_backward4, atol=1e-03))

@@ -662,6 +662,7 @@ torch::Tensor SoftmaxForward(torch::Tensor &x)
 __global__ void SoftmaxBackwardKernel(
     float *dx, 
     float *out, 
+    float *dout,
     int numColumns,
     int numElements
 )
@@ -671,16 +672,16 @@ __global__ void SoftmaxBackwardKernel(
     // log_probs = torch.log(torch.softmax(predictions, dim=1))
     if(idx < numElements){
         int batch = idx/numColumns;
-        int row_col = numColumns*numColumns;  
+        float sum = 0.0f;
         for(int k=0;k<numColumns;k++){
-            int tidx = batch*row_col+idx%numColumns+k*numColumns;
-
-            dx[tidx] = -1.0f*out[idx]*out[batch*numColumns+k];
-            dx[tidx] += (idx==batch*numColumns+k)? out[idx]: 0.0f;
-
-            // printf("idx:%d, batch:%d, k:%d, tidx:%d, batch+k:%d, out[idx]:%f, out[batch+k]:%f -> dx[tidx]:%f\n",
-            //     idx,batch,k,tidx,batch+k,out[idx],out[batch+k],dx[tidx]);
+            sum += dout[batch*numColumns + k];
+            // printf("idx:%d, batch:%d, k:%d, batch*numColumns+k:%d, dout[batch*numColumns + k]:%f -> sum:%f\n",
+            //     idx,batch,k,batch*numColumns+k,dout[batch*numColumns + k],sum);
         }
+        dx[idx] = dout[idx] - out[idx]*sum;
+
+        // printf("idx:%d, dout[idx]:%f, out[idx]%f, sum:%f -> dx[idx]:%f\n",
+        // idx,dout[idx],out[idx],sum,dx[idx]);
     }
 }
 
@@ -694,7 +695,10 @@ torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_d
     torch::Tensor dout = _dout.contiguous();
 
     auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
-    torch::Tensor out_ex = torch::empty({out.size(0),out.size(1),out.size(2),out.size(3),out.size(3)}, options);
+    torch::Tensor dx = torch::empty_like(out, options);
+
+    // CAUTION!! 
+    dout = Mul(dout, out);
 
     // Launch CUDA Kernel
     int numElements = out.numel();
@@ -702,22 +706,11 @@ torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_d
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     // std::cout << "out" << out << std::endl;
-    SoftmaxBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>((float*)out_ex.data_ptr(),
+    SoftmaxBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>((float*)dx.data_ptr(),
                                                              (float*)out.data_ptr(),
+                                                             (float*)dout.data_ptr(),
                                                              out.size(-1),
                                                              numElements);
-    // std::cout << "out_ex" << out_ex << std::endl;
 
-    out_ex = out_ex.view({out.size(0),out.size(1),out.size(2),-1});
-
-    // grad_out = grad_out @ d_sft.view(d_sft.size(0),d_sft.size(1),d_sft.size(2),grad_out.size(-1),-1)
-    dout = dout.unsqueeze({-2});
-
-    dout = \
-        Matmul(dout, out_ex.view({out_ex.size(0),out_ex.size(1),out_ex.size(2),dout.size(-1),-1}), std::nullopt, false,false,false,false);
-    dout = dout.squeeze({-2});
-    out = out.squeeze({-2});
-    // std::cout << "dout" << dout << std::endl;
-
-    return dout;
+    return dx;
 }
