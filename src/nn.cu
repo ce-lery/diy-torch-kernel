@@ -610,37 +610,46 @@ __global__ void DytBackwardKernel(
         }
     }
     */
-    if(idx < numColumns*blockDim.x){
+    if(idx < gridDim.x*blockDim.x){
 
+        __shared__ float smem_alpha[32],smem_beta[32],smem_gamma[32];
+        int laneID = threadIdx.x % 32;
+        int warpID = threadIdx.x / 32;
+        // int warpsPerBlock = blockDim.x / 32;
+
+        for(int k=0;k*(numElements/numColumns)*gridDim.x<numElements;k++){
         // grid stride loop for numElements >  blockIdx.x * blockDim.x
-        for(int i=idx;i<numElements;i+=blockDim.x*gridDim.x) {
-            float tanh_ax = tanhf(alpha[0]*x[i]);
-            float g_r = grad_y[i]*gamma[i%(numElements/numColumns)];  //tidx
-            grad_alpha_sum += x[i]*((1.0f)-tanh_ax*tanh_ax)*g_r;
-            grad_x[i] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
-        }
+        // for(int i=idx;i<numElements;i+=blockDim.x*gridDim.x) {
+        //     float tanh_ax = tanhf(alpha[0]*x[i]);
+        //     float g_r = grad_y[i]*gamma[i%(numElements/numColumns)];  //tidx
+        //     grad_alpha_sum += x[i]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+        //     grad_x[i] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+        // }
 
         // TODO: grid stride loop for grad_beta&grad_gamma
         // block strid loop for numRows >  blockIdx.x 
-        // grad_alpha_sum=0;
-        // grad_beta_sum=0;
-        // grad_gamma_sum=0;
+        grad_alpha_sum=0;
+        grad_beta_sum=0;
+        grad_gamma_sum=0;
+
         for(int i=threadIdx.x;i<(numElements/numColumns);i+=blockDim.x){
-            int sidx = blockIdx.x+i*numColumns;
+            int sidx = k*gridDim.x+blockIdx.x+i*numColumns;
             float tanh_ax = tanhf(alpha[0]*x[sidx]);
             grad_beta_sum += grad_y[sidx];
             grad_gamma_sum += grad_y[sidx]*tanh_ax;
 
             // float tanh_ax = tanhf(alpha[0]*x[i]);
-            // float g_r = grad_y[i]*gamma[i%(numElements/numColumns)];  //tidx
-            // grad_alpha_sum += x[i]*((1.0f)-tanh_ax*tanh_ax)*g_r;
-            // grad_x[i] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
-            // printf("idx:%d, i:%d, sidx:%d \n",idx,i,sidx);
-            // printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]:%f -> grad_beta_sum:%f\n",idx,i,sidx,grad_y[sidx],grad_beta_sum);
-            // printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]*tanh_ax:%f -> grad_gamma_sum:%f\n",idx,i,sidx,grad_y[sidx]*tanh_ax,grad_gamma_sum);
+            // TODO: FIX HERE
+            float g_r = grad_y[sidx]*gamma[k*gridDim.x+blockIdx.x];  //tidx
+            grad_alpha_sum += x[sidx]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            grad_x[sidx] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            printf("idx:%d, i:%d, sidx:%d \n",idx,i,sidx);
+            printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]:%f -> grad_beta_sum:%f\n",idx,i,sidx,grad_y[sidx],grad_beta_sum);
+            printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]*tanh_ax:%f -> grad_gamma_sum:%f\n",idx,i,sidx,grad_y[sidx]*tanh_ax,grad_gamma_sum);
         }
 
         // shufl down each warp (loop unroll) 
+        #pragma unroll
         for (int i=16;i>0;i/=2){
             grad_alpha_sum += __shfl_down_sync(0xffffffff, grad_alpha_sum, i);
             grad_beta_sum += __shfl_down_sync(0xffffffff, grad_beta_sum, i);
@@ -649,9 +658,7 @@ __global__ void DytBackwardKernel(
 
         // smem[] is individually built each block.
         // For example, block0' s smem is difference from block1's smem.
-        __shared__ float smem_alpha[32],smem_beta[32],smem_gamma[32];
-        int laneID = threadIdx.x % 32;
-        int warpID = threadIdx.x / 32;
+
 
         // all lane0 of each warp copies local_sum to smem
         // In this case, thread size per block is less than 1024(32*32).
@@ -667,27 +674,31 @@ __global__ void DytBackwardKernel(
 
         // shufl down each block
         // Currently, the warp sum of each block is in smem. So, add these to gpu_sum.
-        int warpsPerBlock = blockDim.x / 32;
-        if (threadIdx.x < warpsPerBlock) {
+        // if (threadIdx.x < warpsPerBlock) {
+        if(warpID == 0){
             grad_alpha_sum = smem_alpha[threadIdx.x];
             grad_beta_sum = smem_beta[threadIdx.x];
             grad_gamma_sum = smem_gamma[threadIdx.x];
 
+            #pragma unroll
             for (int i=16;i>0;i/=2){
                 grad_alpha_sum += __shfl_down_sync(0xffffffff, grad_alpha_sum, i);
                 grad_beta_sum += __shfl_down_sync(0xffffffff, grad_beta_sum, i);
                 grad_gamma_sum += __shfl_down_sync(0xffffffff, grad_gamma_sum, i);
             }
 
-            // all thread 0 of each blocks add `local_sum` to gpu_sum
+            // // all thread 0 of each blocks add `local_sum` to gpu_sum
             if (threadIdx.x == 0) {
                 atomicAdd(&grad_alpha[0], grad_alpha_sum);
-                atomicAdd(&grad_beta[idx/blockDim.x], grad_beta_sum);
-                atomicAdd(&grad_gamma[idx/blockDim.x], grad_gamma_sum);
-                // printf("idx:%d, idx/blockDim.x:%d,grad_beta_sum:%f -> grad_beta[idx/blockDim.x]:%f\n",idx,idx/blockDim.x,grad_beta_sum,grad_beta[idx/blockDim.x]);
-                // printf("idx:%d, idx/blockDim.x:%d,grad_gamma_sum:%f -> grad_gamma[idx/blockDim.x]:%f\n",idx,idx/blockDim.x,grad_gamma_sum,grad_gamma[idx/blockDim.x]);
+                atomicAdd(&grad_beta[k*gridDim.x+blockIdx.x], grad_beta_sum);
+                atomicAdd(&grad_gamma[k*gridDim.x+blockIdx.x], grad_gamma_sum);
+                printf("idx:%d, k*gridDim+blockIdx.x:%d,grad_beta_sum:%f -> grad_beta[k*gridDim+blockIdx.x]:%f\n",idx,k*gridDim.x+blockIdx.x,grad_beta_sum,grad_beta[k*gridDim.x+blockIdx.x]);
+                printf("idx:%d, k*gridDim+blockIdx.x:%d,grad_gamma_sum:%f -> grad_gamma[k*gridDim+blockIdx.x]:%f\n",idx,k*gridDim.x+blockIdx.x,grad_gamma_sum,grad_gamma[k*gridDim.x+blockIdx.x]);
 
             }
+        }
+        __syncthreads();
+
         }
     }
 
@@ -735,7 +746,7 @@ DytBackward(
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
-    int blocksPerGrid = 2;
+    int blocksPerGrid = 256;
     // printf("numColumns:%d\n",n);
     // std::cout << "grad_out" << std::endl << grad_out << std::endl;
     std::cout << "[DytBackward size] numColumns:" << n << ", numRows: "<< m << ", numElements/numColumns:" << numElements/n << std::endl;
