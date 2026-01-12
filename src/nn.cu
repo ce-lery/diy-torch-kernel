@@ -519,29 +519,178 @@ __global__ void DytBackwardKernel(
     int numElements
 )
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
     //https://docs.nvidia.com/cuda/cuda-math-api/cuda_math_api/group__CUDA__MATH__SINGLE.html
-    if(i < numElements && i/numColumns==0){
-        for(int k=0;k<numElements/numColumns;k++){
-            int idx = i+k*numColumns;
-            int tidx = i%numColumns;
+    // if(idx < numElements && idx/numColumns==0){
+    //     for(int k=0;k<numElements/numColumns;k++){
+    //         int idx2 = idx+k*numColumns;
+    //         int tidx = idx%numColumns;
 
-            // grad_beta
-            grad_beta[tidx] += grad_y[idx];
+    //         // grad_beta
+    //         grad_beta[tidx] += grad_y[idx2];
 
-            // grad gamma
-            float tanh_ax = tanhf(alpha[0]*x[idx]);
-            grad_gamma[tidx] += grad_y[idx]*tanh_ax;
+    //         // grad gamma
+    //         float tanh_ax = tanhf(alpha[0]*x[idx2]);
+    //         grad_gamma[tidx] += grad_y[idx2]*tanh_ax;
 
-            // grad_x, grad_alpha
-            float g_r = grad_y[idx]*gamma[tidx];
+    //     }
+    // }
 
-            //grad_x
-            grad_x[idx] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
-            //grad_alpha
-            atomicAdd(&grad_alpha[0], x[idx]*((1.0f)-tanh_ax*tanh_ax)*g_r);
+    float grad_alpha_sum = 0.0f, grad_beta_sum = 0.0f, grad_gamma_sum = 0.0f;
+
+    /*
+    if(idx < numElements/numColumns*blockDim.x){
+
+        // grid stride loop for numElements >  blockIdx.x * blockDim.x
+        for(int i=idx;i<numElements;i+=blockDim.x*gridDim.x) {
+            float tanh_ax = tanhf(alpha[0]*x[i]);
+            float g_r = grad_y[i]*gamma[i%numColumns];  //tidx
+            grad_alpha_sum += x[i]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            grad_x[i] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+        }
+        // block strid loop for numColumns >  blockIdx.x 
+        for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
+            int sidx = numColumns* blockIdx.x+i;
+            float tanh_ax = tanhf(alpha[0]*x[sidx]);
+            grad_beta_sum += grad_y[sidx];
+            grad_gamma_sum += grad_y[sidx]*tanh_ax;
+            printf("idx:%d, i:%d, sidx:%d, threadIdx.x/numColumns+numColumns:%d\n",idx,i,sidx,threadIdx.x/numColumns+numColumns);
+            printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]:%f -> grad_beta_sum:%f\n",idx,i,sidx,grad_y[sidx],grad_beta_sum);
+            printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]*tanh_ax:%f -> grad_gamma_sum:%f\n",idx,i,sidx,grad_y[sidx]*tanh_ax,grad_gamma_sum);
+        }
+
+        // shufl down each warp (loop unroll) 
+        for (int i=16;i>0;i/=2){
+            grad_alpha_sum += __shfl_down_sync(0xffffffff, grad_alpha_sum, i);
+            grad_beta_sum += __shfl_down_sync(0xffffffff, grad_beta_sum, i);
+            grad_gamma_sum += __shfl_down_sync(0xffffffff, grad_gamma_sum, i);
+        }
+
+        // smem[] is individually built each block.
+        // For example, block0' s smem is difference from block1's smem.
+        __shared__ float smem_alpha[32],smem_beta[32],smem_gamma[32];
+        int laneID = threadIdx.x % 32;
+        int warpID = threadIdx.x / 32;
+
+        // all lane0 of each warp copies local_sum to smem
+        // In this case, thread size per block is less than 1024(32*32).
+        // Because warp size is 32, and each warp's lane 0 write difference area of smem.
+        // The area size max is 32, so thread size per block max is 32*32.
+        if (laneID == 0){
+            smem_alpha[warpID] = grad_alpha_sum;
+            smem_beta[warpID] = grad_beta_sum;
+            smem_gamma[warpID] = grad_gamma_sum;
+        }
+        // sync all threads in one blocks
+        __syncthreads();
+
+        // shufl down each block
+        // Currently, the warp sum of each block is in smem. So, add these to gpu_sum.
+        int warpsPerBlock = blockDim.x / 32;
+        if (threadIdx.x < warpsPerBlock) {
+            grad_alpha_sum = smem_alpha[threadIdx.x];
+            grad_beta_sum = smem_beta[threadIdx.x];
+            grad_gamma_sum = smem_gamma[threadIdx.x];
+
+            for (int i=16;i>0;i/=2){
+                grad_alpha_sum += __shfl_down_sync(0xffffffff, grad_alpha_sum, i);
+                grad_beta_sum += __shfl_down_sync(0xffffffff, grad_beta_sum, i);
+                grad_gamma_sum += __shfl_down_sync(0xffffffff, grad_gamma_sum, i);
+            }
+
+            // all thread 0 of each blocks add `local_sum` to gpu_sum
+            if (threadIdx.x == 0) {
+                atomicAdd(&grad_alpha[0], grad_alpha_sum);
+                atomicAdd(&grad_beta[idx/blockDim.x], grad_beta_sum);
+                atomicAdd(&grad_gamma[idx/blockDim.x], grad_gamma_sum);
+                printf("idx:%d, idx/blockDim.x:%d,grad_beta_sum:%f -> grad_beta[idx/blockDim.x]:%f\n",idx,idx/blockDim.x,grad_beta_sum,grad_beta[idx/blockDim.x]);
+                printf("idx:%d, idx/blockDim.x:%d,grad_gamma_sum:%f -> grad_gamma[idx/blockDim.x]:%f\n",idx,idx/blockDim.x,grad_gamma_sum,grad_gamma[idx/blockDim.x]);
+
+            }
         }
     }
+    */
+    if(idx < numColumns*blockDim.x){
+
+        // grid stride loop for numElements >  blockIdx.x * blockDim.x
+        for(int i=idx;i<numElements;i+=blockDim.x*gridDim.x) {
+            float tanh_ax = tanhf(alpha[0]*x[i]);
+            float g_r = grad_y[i]*gamma[i%(numElements/numColumns)];  //tidx
+            grad_alpha_sum += x[i]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            grad_x[i] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+        }
+
+        // TODO: grid stride loop for grad_beta&grad_gamma
+        // block strid loop for numRows >  blockIdx.x 
+        // grad_alpha_sum=0;
+        // grad_beta_sum=0;
+        // grad_gamma_sum=0;
+        for(int i=threadIdx.x;i<(numElements/numColumns);i+=blockDim.x){
+            int sidx = blockIdx.x+i*numColumns;
+            float tanh_ax = tanhf(alpha[0]*x[sidx]);
+            grad_beta_sum += grad_y[sidx];
+            grad_gamma_sum += grad_y[sidx]*tanh_ax;
+
+            // float tanh_ax = tanhf(alpha[0]*x[i]);
+            // float g_r = grad_y[i]*gamma[i%(numElements/numColumns)];  //tidx
+            // grad_alpha_sum += x[i]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            // grad_x[i] = alpha[0]*((1.0f)-tanh_ax*tanh_ax)*g_r;
+            // printf("idx:%d, i:%d, sidx:%d \n",idx,i,sidx);
+            // printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]:%f -> grad_beta_sum:%f\n",idx,i,sidx,grad_y[sidx],grad_beta_sum);
+            // printf("idx:%d, i:%d, sidx:%d, grad_y[sidx]*tanh_ax:%f -> grad_gamma_sum:%f\n",idx,i,sidx,grad_y[sidx]*tanh_ax,grad_gamma_sum);
+        }
+
+        // shufl down each warp (loop unroll) 
+        for (int i=16;i>0;i/=2){
+            grad_alpha_sum += __shfl_down_sync(0xffffffff, grad_alpha_sum, i);
+            grad_beta_sum += __shfl_down_sync(0xffffffff, grad_beta_sum, i);
+            grad_gamma_sum += __shfl_down_sync(0xffffffff, grad_gamma_sum, i);
+        }
+
+        // smem[] is individually built each block.
+        // For example, block0' s smem is difference from block1's smem.
+        __shared__ float smem_alpha[32],smem_beta[32],smem_gamma[32];
+        int laneID = threadIdx.x % 32;
+        int warpID = threadIdx.x / 32;
+
+        // all lane0 of each warp copies local_sum to smem
+        // In this case, thread size per block is less than 1024(32*32).
+        // Because warp size is 32, and each warp's lane 0 write difference area of smem.
+        // The area size max is 32, so thread size per block max is 32*32.
+        if (laneID == 0){
+            smem_alpha[warpID] = grad_alpha_sum;
+            smem_beta[warpID] = grad_beta_sum;
+            smem_gamma[warpID] = grad_gamma_sum;
+        }
+        // sync all threads in one blocks
+        __syncthreads();
+
+        // shufl down each block
+        // Currently, the warp sum of each block is in smem. So, add these to gpu_sum.
+        int warpsPerBlock = blockDim.x / 32;
+        if (threadIdx.x < warpsPerBlock) {
+            grad_alpha_sum = smem_alpha[threadIdx.x];
+            grad_beta_sum = smem_beta[threadIdx.x];
+            grad_gamma_sum = smem_gamma[threadIdx.x];
+
+            for (int i=16;i>0;i/=2){
+                grad_alpha_sum += __shfl_down_sync(0xffffffff, grad_alpha_sum, i);
+                grad_beta_sum += __shfl_down_sync(0xffffffff, grad_beta_sum, i);
+                grad_gamma_sum += __shfl_down_sync(0xffffffff, grad_gamma_sum, i);
+            }
+
+            // all thread 0 of each blocks add `local_sum` to gpu_sum
+            if (threadIdx.x == 0) {
+                atomicAdd(&grad_alpha[0], grad_alpha_sum);
+                atomicAdd(&grad_beta[idx/blockDim.x], grad_beta_sum);
+                atomicAdd(&grad_gamma[idx/blockDim.x], grad_gamma_sum);
+                // printf("idx:%d, idx/blockDim.x:%d,grad_beta_sum:%f -> grad_beta[idx/blockDim.x]:%f\n",idx,idx/blockDim.x,grad_beta_sum,grad_beta[idx/blockDim.x]);
+                // printf("idx:%d, idx/blockDim.x:%d,grad_gamma_sum:%f -> grad_gamma[idx/blockDim.x]:%f\n",idx,idx/blockDim.x,grad_gamma_sum,grad_gamma[idx/blockDim.x]);
+
+            }
+        }
+    }
+
 }
 
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor>
@@ -586,7 +735,10 @@ DytBackward(
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
-    int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = 2;
+    // printf("numColumns:%d\n",n);
+    // std::cout << "grad_out" << std::endl << grad_out << std::endl;
+    std::cout << "[DytBackward size] numColumns:" << n << ", numRows: "<< m << ", numElements/numColumns:" << numElements/n << std::endl;
     DytBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
         x_ptr,
         alpha_ptr,
