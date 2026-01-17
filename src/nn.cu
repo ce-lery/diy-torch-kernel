@@ -363,16 +363,18 @@ __global__ void CrossEntropyLossBackwardKernel(
                 // avoid zero division
                 //softmax(x) when target_idx is 0
                 //softmax(x)-1 when target_idx is 1 
-                int tidx = numColumns*blockIdx.x+threadIdx.x+k*gridDim.x*numColumns;
-                float grad = (x[tidx])/(smem_buf[0]+1.0e-8f);
-                grad -= (threadIdx.x==target_idx[blockIdx.x+k*gridDim.x])? 1.0f: 0.0f;
-                // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
+                for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
+                    int tidx = numColumns*blockIdx.x+col+k*gridDim.x*numColumns;
+                    float grad = (x[tidx])/(smem_buf[0]+1.0e-8f);
+                    grad -= (col==target_idx[blockIdx.x+k*gridDim.x])? 1.0f: 0.0f;
+                    // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
 
-                int denominator = numRows-ignore_cnt;
-                grad /= (denominator==0)? 1.0f: denominator;
-                grad *= (target_idx[blockIdx.x+k*gridDim.x]==ignore_index)? 0.0f: 1.0f;
-                grad_input[tidx] = grad;
-                // printf("idx:%d, numRows:%d, ignore_cnt:%d, denominator:%d ->  grad_input[tidx]:%f\n",idx,numRows,ignore_cnt,denominator,grad_input[tidx]);
+                    int denominator = numRows-ignore_cnt;
+                    grad /= (denominator==0)? 1.0f: denominator;
+                    grad *= (target_idx[blockIdx.x+k*gridDim.x]==ignore_index)? 0.0f: 1.0f;
+                    grad_input[tidx] = grad;
+                    // printf("idx:%d, numRows:%d, ignore_cnt:%d, denominator:%d ->  grad_input[tidx]:%f\n",idx,numRows,ignore_cnt,denominator,grad_input[tidx]);
+                }
             }
             __syncthreads();
         }
