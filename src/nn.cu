@@ -245,42 +245,139 @@ __global__ void CrossEntropyLossBackwardKernel(
     int ignore_cnt
 )
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
  
     /*** softmax function ***/
     // X has been already changed to exp(X) in cross_entropy_loss_forward_kernel, 
     // so exp(X) is unneccesary. 
+    
+    // int i = blockDim.x * blockIdx.x + threadIdx.x;
+ 
+    // /*** softmax function ***/
+    // // X has been already changed to exp(X) in cross_entropy_loss_forward_kernel, 
+    // // so exp(X) is unneccesary. 
 
-    if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
+    // if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
+    //     float buf = 0.0f;
+    //     for(int k=0;k<numColumns;k++){
+    //         buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
+    //     }
+    //     for(int k=0;k<numColumns;k++){
+    //         x[i+k] /= (buf+1.0e-8f);   // 1e-8 is epsilon
+    //     }
+
+    //     /*** backward ***/
+    //     //softmax(x) when target_idx is 0
+    //     for(int k=0;k<numColumns;k++){
+    //         grad_input[i+k] = (x[i+k]);
+    //     }
+
+    //     //softmax(x)-1 when target_idx is 1 
+    //     grad_input[i+target_idx[i/numColumns]] -= (1.0f);
+
+    //     //for(int k=0;k<numColumns;k++){
+    //     //    grad_input[i+k] /= (numRows-ignore_cnt);
+    //     //}
+    //     int denominator = numRows-ignore_cnt;
+    //     if(denominator > 0){
+    //         float scale = (1.0f/float(denominator));
+    //         for(int k=0;k<numColumns;k++){
+    //             grad_input[i+k] *= scale;
+    //         }
+    //     }
+    // }
+
+
+    /*
+    if(idx < numElements && idx%numColumns==0){
         float buf = 0.0f;
-        for(int k=0;k<numColumns;k++){
-            buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
-        }
-        for(int k=0;k<numColumns;k++){
-            x[i+k] /= (buf+1.0e-8f);   // 1e-8 is epsilon
-        }
+        // TODO: ignore_cnt
 
-        /*** backward ***/
-        //softmax(x) when target_idx is 0
         for(int k=0;k<numColumns;k++){
-            grad_input[i+k] = (x[i+k]);
+            buf += (x[idx+k]);
         }
 
-        //softmax(x)-1 when target_idx is 1 
-        grad_input[i+target_idx[i/numColumns]] -= (1.0f);
-
-        //for(int k=0;k<numColumns;k++){
-        //    grad_input[i+k] /= (numRows-ignore_cnt);
-        //}
-        int denominator = numRows-ignore_cnt;
-        if(denominator > 0){
-            float scale = (1.0f/float(denominator));
-            for(int k=0;k<numColumns;k++){
-                grad_input[i+k] *= scale;
-            }
+        for(int k=0;k<numColumns;k++){
+            grad_input[idx+k] = (x[idx+k])/(buf+1.0e-8f);
+            //grad_input[idx+k] -= (k==target_idx[idx/numColumns])? 1: 0;
         }
     }
 
+    //__syncthreads();
+    if(idx < numElements){
+        // avoid zero division
+        int denominator = numRows-ignore_cnt;
+
+        //softmax(x) when target_idx is 0
+        //softmax(x)-1 when target_idx is 1 
+        int k=idx%numColumns;
+        float grad = grad_input[idx];
+        grad -= (k==target_idx[idx/numColumns])? 1: 0;
+        // TODO: following float is that int is mistaking?
+        grad /= (denominator>0)? float(denominator): 1.0f;
+        //grad_input[idx] /= (denominator==0)? 1.0f: denominator;
+        grad *= (target_idx[idx/numColumns]==ignore_index)? 0.0f: 1.0f;
+        grad_input[idx] = grad;
+    }
+    */
+    
+    if(idx < numRows*blockDim.x && threadIdx.x < numColumns){
+        for(int k=0;k*gridDim.x<numRows;k++){
+            // each block deals with each Row
+            float buf = 0.0f;
+            // all reduce ignore_cnt
+            for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
+                buf += x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x];
+            }
+
+            //warp level reduction in each block
+            #pragma unroll
+            for(int i=16;i>0;i/=2){
+                buf+=__shfl_down_sync(0xffffffff,buf,i);
+            }
+
+            __shared__ float smem_buf[32];//,smem_ignore_cnt[32];
+            int warpId = threadIdx.x/32;
+            int laneId = threadIdx.x%32;
+
+            // copoy each warp's lane0 parameter to smem
+            if(laneId == 0){
+                smem_buf[warpId] = buf;
+                // smem_ignore_cnt[warpId] = (target_idx[])? 1: 0;
+            }
+            __syncthreads();
+
+            // each block reduce add buf
+            if(warpId == 0){
+                buf = smem_buf[laneId];
+                #pragma unroll
+                for(int i=16;i>0;i/=2){
+                    buf+=__shfl_down_sync(0xffffffff,buf,i);
+                }
+                smem_buf[laneId]=buf;   // smem_buf[0] is all reduce in block
+                // printf("idx:%d, laneId:%d -> smem_buf[%d]:%f\n",idx,laneId,laneId,smem_buf[laneId]);
+            }
+            __syncthreads();
+
+            if(idx%blockDim.x < numColumns){
+                // avoid zero division
+                //softmax(x) when target_idx is 0
+                //softmax(x)-1 when target_idx is 1 
+                int tidx = numColumns*blockIdx.x+threadIdx.x+k*gridDim.x*numColumns;
+                float grad = (x[tidx])/(smem_buf[0]+1.0e-8f);
+                grad -= (threadIdx.x==target_idx[blockIdx.x+k*gridDim.x])? 1.0f: 0.0f;
+                // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
+
+                int denominator = numRows-ignore_cnt;
+                grad /= (denominator==0)? 1.0f: denominator;
+                grad *= (target_idx[blockIdx.x+k*gridDim.x]==ignore_index)? 0.0f: 1.0f;
+                grad_input[tidx] = grad;
+                // printf("idx:%d, numRows:%d, ignore_cnt:%d, denominator:%d ->  grad_input[tidx]:%f\n",idx,numRows,ignore_cnt,denominator,grad_input[tidx]);
+            }
+            __syncthreads();
+        }
+    }
+        
 }
 
 
@@ -296,6 +393,8 @@ torch::Tensor CrossEntropyLossBackward(
 
     int m = _input.size(-2);
     int n = _input.size(-1);
+
+    std::cout << "m: " << m << "n: "<< n << "numElememts:" << _input.numel() << std::endl;
 
     torch::Tensor input = _input.contiguous();
     torch::Tensor target = _target.contiguous();
@@ -313,10 +412,16 @@ torch::Tensor CrossEntropyLossBackward(
     float* grad_input_ptr = (float*)grad_input.data_ptr();
 
     int ignore_cnt = torch::sum(target==ignore_index).item().toUInt32();
-
+    std::cout << "ignore_cnt:" << ignore_cnt <<std::endl;
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
-    int blocksPerGrid = (input.numel() + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = 4096;
+    // int blocksPerGrid = (input.numel()+ threadsPerBlock - 1) / threadsPerBlock;
+
+    // std::cout << "cross_entropy x:" << std::endl << input << std::endl;
+    // std::cout << "cross_entropy target:" << std::endl << target << std::endl;
+
+    // printf("numColumns:%d\n",n);
     CrossEntropyLossBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>(
         input_ptr,
         target_ptr,
@@ -328,6 +433,10 @@ torch::Tensor CrossEntropyLossBackward(
         ignore_cnt 
     );
 
+    // if(!torch::all(torch::logical_not(torch::isnan(grad_input))).item().toBool() ) std::cout << "Assert nan grad_input(after crossentropy backward): " << std::endl;
+    // if(!torch::all(torch::logical_not(torch::isinf(grad_input))).item().toBool() ) std::cout << "Assert inf grad_input(after crossentropy backward): " << std::endl;
+
+    // std::cout << "cross_entropy dx:" << std::endl << grad_input << std::endl;
     return grad_input;
 }
 
@@ -519,6 +628,36 @@ __global__ void DytBackwardKernel(
     int numElements
 )
 {
+        int i = blockDim.x * blockIdx.x + threadIdx.x;
+    //https://docs.nvidia.com/cuda/cuda-math-api/cuda_math_api/group__CUDA__MATH__SINGLE.html
+    // grad_beta
+    if(i < numElements && i/numColumns==0){
+        for(int k=0;k<numElements/numColumns;k++){
+            grad_beta[i%numColumns] += grad_y[i+k*numColumns];
+        }
+    }
+
+    // grad gamma
+    if(i < numElements && i/numColumns==0){
+        for(int k=0;k< numElements/numColumns;k++){
+            float tanh_ax = tanhf(alpha[0]*x[i+k*numColumns]);
+            grad_gamma[i%numColumns] += grad_y[i+k*numColumns]*tanh_ax;
+        }
+    }
+
+    // grad_x, grad_alpha
+    if(i < numElements && i/numColumns==0){
+        for(int k=0;k<numElements/numColumns;k++){
+            float g_r = grad_y[i+k*numColumns]*gamma[i%numColumns];
+            float tanh_ax = tanhf(alpha[0]*x[i+k*numColumns]);
+
+            //grad_x
+            grad_x[i+k*numColumns] = alpha[0]*((1)-tanh_ax*tanh_ax)*g_r;
+            //grad_alpha
+            atomicAdd(&grad_alpha[0], x[i+k*numColumns]*((1)-tanh_ax*tanh_ax)*g_r);
+        }
+    }
+    /*
     int idx = blockDim.x * blockIdx.x + threadIdx.x;
     //https://docs.nvidia.com/cuda/cuda-math-api/cuda_math_api/group__CUDA__MATH__SINGLE.html
 
@@ -603,6 +742,7 @@ __global__ void DytBackwardKernel(
 
         }
     }
+        */
 
 }
 
@@ -648,7 +788,8 @@ DytBackward(
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
-    int blocksPerGrid = 4096;
+    // int blocksPerGrid = 4096;
+    int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     // printf("numColumns:%d\n",n);
     // std::cout << "grad_out" << std::endl << grad_out << std::endl;
     // std::cout << "[DytBackward size] numColumns:" << n << ", numRows: "<< m << ", numElements/numColumns:" << numElements/n << std::endl;
