@@ -827,23 +827,121 @@ __global__ void SoftmaxForwardKernel(
     int numElements
 )
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    int numRows = numElements/numColumns;
 
-    if(i < numElements && i%numColumns == 0){
-        //float buf = 0;
-        float max_val = -INFINITY;
-        for(int k=0;k<numColumns;k++){
-            max_val = fmaxf(max_val, x[i+k]);
-        }
+    if(idx < numRows*blockDim.x){
+        __shared__ float smem[32];
+        float val = 0.0f;
 
-        float buf = 0.0f;
-        for(int k=0;k<numColumns;k++){
-            // exp(x - max) normalization
-            x[i+k] = (expf(x[i+k]-max_val));
-            buf = (k==0) ? x[i+k] : buf+x[i+k];
+        int warpId = threadIdx.x/32;
+        int laneId = threadIdx.x%32;
+        /////// exp(x - max_val) ///////
+        // reduction 1 
+        for(int k=0;k*gridDim.x<numRows;k++){
+            // each block deals with each Row
+            float max_val = -INFINITY;
+            // all reduce ignore_cnt
+            for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
+                max_val = fmaxf(max_val, x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x]);
+            }
+
+            //warp level reduction in each block
+            #pragma unroll
+            for(int i=16;i>0;i/=2){
+                val =__shfl_down_sync(0xffffffff,max_val,i);
+                max_val = fmaxf(max_val,val);
+            }
+
+            // initialization smem
+            if (threadIdx.x < 32) {
+                smem[threadIdx.x] = -INFINITY;
+            }
+            __syncthreads();
+
+            // copoy each warp's lane0 parameter to smem
+            if(laneId == 0){
+                smem[warpId] = max_val;
+            }
+            __syncthreads();
+
+            // each block reduce add buf
+            if(warpId == 0){
+                max_val = smem[laneId];
+                #pragma unroll
+                for(int i=16;i>0;i/=2){
+                    val = __shfl_down_sync(0xffffffff,max_val,i);
+                    max_val = fmaxf(max_val,val);
+                }
+                smem[laneId] = max_val;   // smem[0] is all reduce in block
+                // printf("idx:%d, laneId:%d -> smem[%d]:%f\n",idx,laneId,laneId,smem[laneId]);
+            }
+            __syncthreads();
+
+            if(threadIdx.x < numColumns){
+                // avoid zero division
+                for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
+                    int tidx = numColumns*blockIdx.x+col+k*gridDim.x*numColumns;
+                    max_val = smem[0];
+                    x[tidx] = expf(x[tidx] - max_val);
+                    // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
+                }
+            }
+            __syncthreads();
         }
-        for(int k=0;k<numColumns;k++){
-            x[i+k] /= (buf+1.0e-8f);   // 1e-8 is epsilon
+        ///////for i in range(batch_size):
+        ///////      probabilities[i] = log_probs[i, targets[i]]
+        ///////loss = -probabilities.mean()
+
+        // reduction 2 
+        for(int k=0;k*gridDim.x<numRows;k++){
+            // each block deals with each Row
+            val = 0.0f;
+            // all reduce ignore_cnt
+            for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
+                val += x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x];
+            }
+
+            // warp level reduction in each block
+            #pragma unroll
+            for(int i=16;i>0;i/=2){
+                val += __shfl_down_sync(0xffffffff,val,i);
+            }
+
+            // initialization smem by 0
+            if (threadIdx.x < 32) {
+                smem[threadIdx.x] = 0;
+            }
+            __syncthreads();
+
+            // copoy each warp's lane0 parameter to smem
+            if(laneId == 0){
+                smem[warpId] = val;
+            }
+            __syncthreads();
+
+            // each block reduction add val
+            if(warpId == 0){
+                val = smem[laneId];
+                #pragma unroll
+                for(int i=16;i>0;i/=2){
+                    val += __shfl_down_sync(0xffffffff,val,i);
+                }
+                smem[laneId] = val;   // smem[0] is all reduce in block
+                // printf("idx:%d, laneId:%d -> smem[%d]:%f\n",idx,laneId,laneId,smem[laneId]);
+            }
+            __syncthreads();
+
+            if(threadIdx.x < numColumns){
+            // if(threadIdx.x == 0){
+                // avoid zero division
+                for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
+                    int tidx = numColumns*blockIdx.x+col+k*gridDim.x*numColumns;
+                    x[tidx] /= (smem[0]+1.0e-8f);
+                    // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
+                }
+            }
+            __syncthreads();
         }
     }
 }
@@ -864,7 +962,8 @@ torch::Tensor SoftmaxForward(torch::Tensor &x)
     int numElements = x.numel();
     // TODO: deal with x.dim()>=5, and x.dim()<=1;
     int threadsPerBlock = 256;
-    int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = 4096;
+    // int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     SoftmaxForwardKernel<<<blocksPerGrid,threadsPerBlock>>>(x_ptr,n,numElements);
 
     return x;
