@@ -154,32 +154,124 @@ __global__ void CrossEntropyLossForwardKernel(
     int ignore_cnt
 )
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
     
-    // log_probs = torch.log(torch.softmax(predictions, dim=1))
-    if(i < numElements && i % numColumns == 0){
-        // max
-        float max_val = -INFINITY;
-        for(int k=0; k<numColumns; k++){
-            max_val = fmaxf(max_val, x[i+k]);
-        }
-        
-        // exp(x - max) normalization
-        for(int k=0; k<numColumns; k++){
-            x[i+k] = (expf(x[i+k] - max_val));
-        }
-    }
+    if(idx < numRows*blockDim.x){
+        __shared__ float smem[32];
+        float val = 0.0f;
 
-    if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
-        float buf = 0.0f;
-        for(int k=0;k<numColumns;k++){
-            buf = (k==0) ? x[i+k] : buf+x[i+k];
+        int warpId = threadIdx.x/32;
+        int laneId = threadIdx.x%32;
+        /////// exp(x - max_val) ///////
+        // reduction 1 
+        for(int k=0;k*gridDim.x<numRows;k++){
+            // each block deals with each Row
+            float max_val = -INFINITY;
+            // all reduce ignore_cnt
+            for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
+                max_val = fmaxf(max_val, x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x]);
+            }
+
+            //warp level reduction in each block
+            #pragma unroll
+            for(int i=16;i>0;i/=2){
+                val =__shfl_down_sync(0xffffffff,max_val,i);
+                max_val = fmaxf(max_val,val);
+            }
+
+            // initialization smem
+            if (threadIdx.x < 32) {
+                smem[threadIdx.x] = -INFINITY;
+            }
+            __syncthreads();
+
+            // copoy each warp's lane0 parameter to smem
+            if(laneId == 0){
+                smem[warpId] = max_val;
+            }
+            __syncthreads();
+
+            // each block reduce add buf
+            if(warpId == 0){
+                max_val = smem[laneId];
+                #pragma unroll
+                for(int i=16;i>0;i/=2){
+                    val = __shfl_down_sync(0xffffffff,max_val,i);
+                    max_val = fmaxf(max_val,val);
+                }
+                smem[laneId] = max_val;   // smem[0] is all reduce in block
+                // printf("idx:%d, laneId:%d -> smem[%d]:%f\n",idx,laneId,laneId,smem[laneId]);
+            }
+            __syncthreads();
+
+            if(threadIdx.x < numColumns){
+                // avoid zero division
+                for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
+                    int tidx = numColumns*blockIdx.x+col+k*gridDim.x*numColumns;
+                    max_val = smem[0];
+                    x[tidx] = expf(x[tidx] - max_val);
+                    // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
+                }
+            }
+            __syncthreads();
         }
-        //for i in range(batch_size):
-        //      probabilities[i] = log_probs[i, targets[i]]
-        //loss = -probabilities.mean()
-        float tmp = -1.0f*logf(x[i+target_idx[i/numColumns]] / (buf+1.0e-8f)) / (numElements/numColumns-ignore_cnt+1.0e-8f);
-        atomicAdd(&loss[0],tmp);    //TODO: fix here
+        ///////for i in range(batch_size):
+        ///////      probabilities[i] = log_probs[i, targets[i]]
+        ///////loss = -probabilities.mean()
+
+        // reduction 2 
+        for(int k=0;k*gridDim.x<numRows;k++){
+            // each block deals with each Row
+            val = 0.0f;
+            // all reduce ignore_cnt
+            for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
+                val += x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x];
+            }
+
+            // warp level reduction in each block
+            #pragma unroll
+            for(int i=16;i>0;i/=2){
+                val += __shfl_down_sync(0xffffffff,val,i);
+            }
+
+            // initialization smem by 0
+            if (threadIdx.x < 32) {
+                smem[threadIdx.x] = 0;
+            }
+            __syncthreads();
+
+            // copoy each warp's lane0 parameter to smem
+            if(laneId == 0){
+                smem[warpId] = val;
+            }
+            __syncthreads();
+
+            // each block reduction add val
+            if(warpId == 0){
+                val = smem[laneId];
+                #pragma unroll
+                for(int i=16;i>0;i/=2){
+                    val += __shfl_down_sync(0xffffffff,val,i);
+                }
+                smem[laneId] = val;   // smem[0] is all reduce in block
+                // printf("idx:%d, laneId:%d -> smem[%d]:%f\n",idx,laneId,laneId,smem[laneId]);
+            }
+            __syncthreads();
+
+            // if(threadIdx.x < numColumns){
+            if(threadIdx.x == 0){
+                // avoid zero division
+                // for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
+                    int tidx = numColumns*blockIdx.x+k*gridDim.x*numColumns;
+                    val = smem[0];
+                    val = -1.0f*logf(x[tidx+target_idx[blockIdx.x+k*gridDim.x]] / (val+1.0e-8f)) / (numElements/numColumns-ignore_cnt+1.0e-8f);
+                    val *= (target_idx[blockIdx.x+k*gridDim.x]==ignore_index)? 0.0f : 1.0f;
+                    atomicAdd(&loss[0],val);    //TODO: fix here 
+                    // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
+                // }
+            }
+            __syncthreads();
+        }
     }
 }
 
@@ -212,7 +304,8 @@ torch::Tensor CrossEntropyLossForward(
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
-    int blocksPerGrid = (input.numel() + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = 4096;
+    //int blocksPerGrid = (input.numel() + threadsPerBlock - 1) / threadsPerBlock;
     CrossEntropyLossForwardKernel<<<blocksPerGrid,threadsPerBlock>>>(
                                                                     input_ptr,
                                                                     target_ptr,
@@ -245,41 +338,6 @@ __global__ void CrossEntropyLossBackwardKernel(
     int ignore_cnt
 )
 {
-    // int i = blockDim.x * blockIdx.x + threadIdx.x;
- 
-    // /*** softmax function ***/
-    // // X has been already changed to exp(X) in cross_entropy_loss_forward_kernel, 
-    // // so exp(X) is unneccesary. 
-
-    // if(i < numElements && i%numColumns==0 && target_idx[i/numColumns]!=ignore_index){
-    //     float buf = 0;
-    //     for(int k=0;k<numColumns;k++){
-    //         buf = (k==0) ? float(x[i+k]) : buf+float(x[i+k]);
-    //     }
-    //     for(int k=0;k<numColumns;k++){
-    //         x[i+k] /= (buf+1e-8);   // 1e-8 is epsilon
-    //     }
-
-    //     /*** backward ***/
-    //     //softmax(x) when target_idx is 0
-    //     for(int k=0;k<numColumns;k++){
-    //         grad_input[i+k] = (x[i+k]);
-    //     }
-
-    //     //softmax(x)-1 when target_idx is 1 
-    //     grad_input[i+target_idx[i/numColumns]] -= (1);
-
-    //     //for(int k=0;k<numColumns;k++){
-    //     //    grad_input[i+k] /= (numRows-ignore_cnt);
-    //     //}
-    //     int denominator = numRows-ignore_cnt;
-    //     if(denominator > 0){
-    //         float scale = (1.0/float(denominator));
-    //         for(int k=0;k<numColumns;k++){
-    //             grad_input[i+k] *= scale;
-    //         }
-    //     }
-    // }
     int idx = blockDim.x * blockIdx.x + threadIdx.x;
  
     /*** softmax function ***/
@@ -349,7 +407,6 @@ __global__ void CrossEntropyLossBackwardKernel(
             __syncthreads();
         }
     }
-        
 }
 
 
