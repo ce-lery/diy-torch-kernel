@@ -64,7 +64,7 @@ void LtCompute(cublasLtHandle_t ltHandle,
                  int batch_size, int m, int n, int k,
                  size_t strideA, size_t strideB, size_t strideOut,
                  const float *A, const float *B, const float *bias, float *D,
-                 void *workspace, size_t workspaceSize,
+                //  void *workspace, size_t workspaceSize,
                  bool broadcastA = false,
                  bool broadcastB = false,
                  bool transposeA = false,
@@ -133,6 +133,9 @@ void LtCompute(cublasLtHandle_t ltHandle,
                                 &epilogue, sizeof(epilogue)));
     }
 
+    size_t workspaceSize = 1024 * 1024 * 4;
+    auto options = torch::TensorOptions().dtype(torch::kUInt8).device(torch::kCUDA, 0);
+    auto workspace = torch::empty({static_cast<int64_t>(workspaceSize)},options);
     cublasLtMatmulPreference_t preference = NULL;
     checkCublasStatus(cublasLtMatmulPreferenceCreate(&preference));
     //https://docs.nvidia.com/cuda/cublas/#cublasltmatmulpreferenceattributes-t
@@ -164,7 +167,7 @@ void LtCompute(cublasLtHandle_t ltHandle,
                                      D,
                                      Ddesc,
                                      &heuristicResult.algo,
-                                     workspace,
+                                     workspace.data_ptr(),
                                      workspaceSize,
                                      0));
 
@@ -200,32 +203,32 @@ void LtMatmul(
     float *Bdev,
     float *bias,
     float *Ddev,
-    size_t workspaceSize, int N,
+    // size_t workspaceSize, int N,
     bool broadcastA = false,
     bool broadcastB = false,
     bool transposeA = false,
     bool transposeB = false
 )
 {
-    void *workspace;
+    // void *workspace;
     // float *Cdev=nullptr;
     cublasLtHandle_t ltHandle;
 
     /*** create workspace **/
     checkCublasStatus(cublasLtCreate(&ltHandle));
-    checkCudaStatus(cudaMalloc(&workspace, workspaceSize));
+    // checkCudaStatus(cudaMalloc(&workspace, workspaceSize));
 
     /*** Matmul ***/
     LtCompute(ltHandle,
                  batch_size, m, n, k,
                  strideA, strideB, strideOut,
                  Adev, Bdev, bias, Ddev,
-                 workspace, workspaceSize,
+                //  workspace, workspaceSize,
                  broadcastA, broadcastB,
                  transposeA, transposeB);
 
     checkCublasStatus(cublasLtDestroy(ltHandle));
-    checkCudaStatus(cudaFree(workspace));
+    // checkCudaStatus(cudaFree(workspace));
 
     return;
 }
@@ -271,9 +274,6 @@ torch::Tensor Matmul(
     torch::Tensor A = _A.contiguous();
     torch::Tensor B = _B.contiguous();
 
-    // A = A.contiguous();
-    // B = B.mH().contiguous();
-
     // get hedder address of tensor
     float* A_ptr = (float* )A.data_ptr();
     // get hedder address of tensor
@@ -296,7 +296,6 @@ torch::Tensor Matmul(
     size_t strideA = broadcastA ? 0 : m*k;
     size_t strideB = broadcastB ? 0 : k*n;
 
-    size_t workspaceSize = 1024 * 1024 * 4;
 
     // extract bias
     auto bias = bias_opt.has_value()
@@ -312,7 +311,8 @@ torch::Tensor Matmul(
 
     LtMatmul(batch_size, n, m, k, 
              strideB,strideA, m*n,
-             B_ptr, A_ptr, bias_ptr, D_ptr, workspaceSize, 1,
+             B_ptr, A_ptr, bias_ptr, D_ptr, 
+            //  workspaceSize, 1,
              broadcastB,broadcastA,
              transposeB,transposeA);
 
