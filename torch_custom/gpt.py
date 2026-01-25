@@ -81,6 +81,7 @@ class AttentionHead(nn.Module):
         self.n_embd = config.hidden_size
         self.n_head = config.num_heads
         self.sdpa = ScaledDotProductAttention()
+        self.mask = torch.Tensor()
 
     def forward(self, hidden_state):
         B, T, C = hidden_state.size() 
@@ -94,14 +95,16 @@ class AttentionHead(nn.Module):
         v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2) # (B, nh, T, hs)
 
         # mask = torch.tril(torch.ones(1,T,T)).unsqueeze(0).to(hidden_state.device)
-        mask = torch.tril(torch.ones(T,T))
-        mask = mask.flatten()
-        mask = mask.expand(q.size(0)*q.size(1),-1)
-        mask = mask.reshape(q.size(0),q.size(1),T,T)
-        mask = mask.to(torch.float32)
-        mask = mask.to("cuda")
+        if self.mask.numel() == 0:
+            mask = torch.tril(torch.ones(T,T))
+            mask = mask.flatten()
+            mask = mask.expand(q.size(0)*q.size(1),-1)
+            mask = mask.reshape(q.size(0),q.size(1),T,T)
+            mask = mask.to(torch.float32)
+            mask = mask.to("cuda")
+            self.mask = mask
 
-        attn_outputs = self.sdpa(q,k,v,mask)
+        attn_outputs = self.sdpa(q,k,v,self.mask)
         attn_outputs = attn_outputs.transpose(1, 2).contiguous()
         attn_outputs = attn_outputs.view(B, T, C) # re-assemble all head outputs side by side
 
@@ -191,6 +194,8 @@ class GPT2(nn.Module):
             if pn.endswith('c_proj.weight'):
                 torch.nn.init.normal_(p, mean=0.0, std=0.02 / (2 * config.num_blocks)**0.5)
 
+        # self.dlogits = torch.Tensor()
+
     def forward(self,inputs,labels=None):
         x = inputs
         x = self.embedding(x)
@@ -201,5 +206,8 @@ class GPT2(nn.Module):
         x = self.ln(x)
 
         logits = self.lm_head(x.to(torch.float32))
+
+        # logits = spy(logits,self.dlogits)   #TODO: remove here. spy of dx before input lm_head.backward
+
         return logits
 
