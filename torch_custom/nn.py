@@ -174,7 +174,7 @@ class _Dyt(torch.autograd.Function):
         debug:bool = False,
         dx:torch.Tensor = None
     ):
-        ctx.x = x.clone()
+        ctx.x = x
         ctx.alpha = alpha
         ctx.weight = weight
         ctx.bias = bias
