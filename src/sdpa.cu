@@ -14,16 +14,19 @@
 #include <cmath>
 
 __global__ void MaskedFillKernel(
-    float *x, 
-    float *mask, 
+    float *x, // 4D tensor. 
+    float *mask, // 2D tensor. row dim & col dim
     float value,
-    int numElements
+    int numElements,
+    int numRows,
+    int numColumns
 )
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    int sidx = idx%(numRows*numColumns);
 
-    if (i < numElements) {
-        x[i] = (mask[i]!=(0.0f))? x[i]:(value);
+    if (idx < numElements) {
+        x[idx] = (mask[sidx]!=(0.0f))? x[idx]:(value);
     }
 }
 
@@ -50,7 +53,7 @@ torch::Tensor MaskedFill(
     int numElements = x.numel();
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
-    MaskedFillKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,mask_ptr,value,numElements);
+    MaskedFillKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,mask_ptr,value,numElements,m,n);
 
     return x;
 }
@@ -115,7 +118,7 @@ SdpaForward(
     v = v.contiguous();
 
     // s = q@k.transpose(-1,-2);
-    torch::Tensor w = Matmul(q, k, std::nullopt, false,false,false,true);
+    torch::Tensor w = Matmul(q,k,std::nullopt,false,false,false,true);
 
     w = DivideSqrtKSize(w, k.size(-1));
 
@@ -175,8 +178,9 @@ SdpaBackward(
     torch::Tensor dq = Matmul(ds,k,std::nullopt,false,false,false,false);
        
     //dk = (q.transpose(-2,-1)@ds).transpose(-2,-1)
-    torch::Tensor dk = Matmul(q,ds,std::nullopt,false,false,true,false);
-    dk = dk.transpose(-1,-2);
+    //   = ds.transpose(-2,-1)@q        (by transposing rule of matrix multiplication)
+    torch::Tensor dk = Matmul(ds,q,std::nullopt,false,false,true,false);
+    //dk = dk.transpose(-1,-2);
 
     return std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>{dv,dq,dk};
 }
