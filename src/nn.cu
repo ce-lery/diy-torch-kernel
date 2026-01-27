@@ -151,7 +151,7 @@ __global__ void CrossEntropyLossForwardKernel(
     int numColumns,
     int numElements,
     int ignore_index,
-    int ignore_cnt
+    float *ignore_cnt
 )
 {
     int idx = blockDim.x * blockIdx.x + threadIdx.x;
@@ -164,12 +164,12 @@ __global__ void CrossEntropyLossForwardKernel(
         int laneId = threadIdx.x%32;
         /////// exp(x - max_val) ///////
         // reduction 1 
-        for(int k=0;k*gridDim.x<numRows;k++){
+        for(int k=0;k<numRows;k+=gridDim.x){
             // each block deals with each Row
             float max_val = -INFINITY;
             // all reduce ignore_cnt
             for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
-                max_val = fmaxf(max_val, x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x]);
+                max_val = fmaxf(max_val, x[numColumns*blockIdx.x+i+k*numColumns]);
             }
 
             //warp level reduction in each block
@@ -201,13 +201,17 @@ __global__ void CrossEntropyLossForwardKernel(
                 }
                 smem[laneId] = max_val;   // smem[0] is all reduce in block
                 // printf("idx:%d, laneId:%d -> smem[%d]:%f\n",idx,laneId,laneId,smem[laneId]);
+                if (threadIdx.x == 0 && target_idx[blockIdx.x+k]==ignore_index) {
+                    // add 1 to ignore_cnt
+                    atomicAdd(&ignore_cnt[0], 1);
+                }
             }
             __syncthreads();
 
             if(threadIdx.x < numColumns){
                 // avoid zero division
                 for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
-                    int tidx = numColumns*blockIdx.x+col+k*gridDim.x*numColumns;
+                    int tidx = numColumns*blockIdx.x+col+k*numColumns;
                     max_val = smem[0];
                     x[tidx] = expf(x[tidx] - max_val);
                     // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
@@ -220,12 +224,12 @@ __global__ void CrossEntropyLossForwardKernel(
         ///////loss = -probabilities.mean()
 
         // reduction 2 
-        for(int k=0;k*gridDim.x<numRows;k++){
+        for(int k=0;k<numRows;k+=gridDim.x){
             // each block deals with each Row
             val = 0.0f;
             // all reduce ignore_cnt
             for(int i=threadIdx.x;i<numColumns;i+=blockDim.x){
-                val += x[numColumns*blockIdx.x+i+k*numColumns*gridDim.x];
+                val += x[numColumns*blockIdx.x+i+k*numColumns];
             }
 
             // warp level reduction in each block
@@ -259,13 +263,13 @@ __global__ void CrossEntropyLossForwardKernel(
             __syncthreads();
 
             // if(threadIdx.x < numColumns){
-            if(threadIdx.x == 0){
+            if(threadIdx.x == 0 && target_idx[blockIdx.x+k]!=ignore_index){
                 // avoid zero division
                 // for(int col=threadIdx.x;col<numColumns;col+=blockDim.x){
-                    int tidx = numColumns*blockIdx.x+k*gridDim.x*numColumns;
+                    int tidx = numColumns*blockIdx.x+k*numColumns;
                     val = smem[0];
-                    val = -1.0f*logf(x[tidx+target_idx[blockIdx.x+k*gridDim.x]] / (val+1.0e-8f)) / (numElements/numColumns-ignore_cnt+1.0e-8f);
-                    val *= (target_idx[blockIdx.x+k*gridDim.x]==ignore_index)? 0.0f : 1.0f;
+                    val = -1.0f*logf(x[tidx+target_idx[blockIdx.x+k]] / (val+1.0e-8f)) / (numElements/numColumns-ignore_cnt[0]+1.0e-8f);
+                    // val *= (target_idx[blockIdx.x+k]==ignore_index)? 0.0f : 1.0f;
                     atomicAdd(&loss[0],val);    //TODO: fix here 
                     // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
                 // }
@@ -294,13 +298,14 @@ torch::Tensor CrossEntropyLossForward(
     float* input_ptr = (float*)input.data_ptr();
     int* target_ptr = (int*)target.data_ptr();
 
-    torch::Tensor loss = torch::zeros({1});
+    auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
+    torch::Tensor loss = torch::zeros({1},options);
     loss = loss.contiguous();
-    loss = loss.to(torch::kCUDA);
-    loss = loss.to(torch::kFloat);
     float* loss_ptr = (float*)loss.data_ptr();
 
-    int ignore_cnt = torch::sum(target==ignore_index).item().toUInt32();
+    torch::Tensor ignore_cnt = torch::zeros({1},options);
+    ignore_cnt = ignore_cnt.contiguous();
+    float* ignore_cnt_ptr = (float*)ignore_cnt.data_ptr();
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
@@ -314,7 +319,7 @@ torch::Tensor CrossEntropyLossForward(
                                                                     n,
                                                                     input.numel(),
                                                                     ignore_index,
-                                                                    ignore_cnt
+                                                                    ignore_cnt_ptr
                                                                     );
 
     return loss;
@@ -335,7 +340,7 @@ __global__ void CrossEntropyLossBackwardKernel(
     int numColumns,
     int numElements,
     int ignore_index,
-    int ignore_cnt
+    float *ignore_cnt
 )
 {
     int idx = blockDim.x * blockIdx.x + threadIdx.x;
@@ -345,6 +350,22 @@ __global__ void CrossEntropyLossBackwardKernel(
     // so exp(X) is unneccesary. 
     // && threadIdx.x < numColumns
     if(idx < numRows*blockDim.x){
+
+        int warpId = threadIdx.x/32;
+        int laneId = threadIdx.x%32;
+        // reduction 1: count ignore_cnt
+        for(int k=0;k<numRows;k+=gridDim.x){
+            // each block reduce add buf
+            if(warpId == 0){
+                // printf("idx:%d, laneId:%d -> smem[%d]:%f\n",idx,laneId,laneId,smem[laneId]);
+                if (threadIdx.x == 0 && target_idx[blockIdx.x+k]==ignore_index) {
+                    // add 1 to ignore_cnt
+                    atomicAdd(&ignore_cnt[0], 1);
+                }
+            }
+            __syncthreads();
+        }
+
         for(int k=0;k*gridDim.x<numRows;k++){
             // each block deals with each Row
             float buf = 0.0f;
@@ -360,8 +381,6 @@ __global__ void CrossEntropyLossBackwardKernel(
             }
 
             __shared__ float smem_buf[32];//,smem_ignore_cnt[32];
-            int warpId = threadIdx.x/32;
-            int laneId = threadIdx.x%32;
             // 0 clear
             if (threadIdx.x < 32) {
                 smem_buf[threadIdx.x] = 0.0f;
@@ -397,7 +416,7 @@ __global__ void CrossEntropyLossBackwardKernel(
                     grad -= (col==target_idx[blockIdx.x+k*gridDim.x])? 1.0f: 0.0f;
                     // printf("idx:%d, tidx:%d, x[tidx]:%f, smem_buf[0]:%f ->  grad_input[tidx]:%f\n",idx,tidx,x[tidx],smem_buf[0],grad_input[tidx]);
 
-                    int denominator = numRows-ignore_cnt;
+                    int denominator = numRows-(int)ignore_cnt[0];
                     grad /= (denominator==0)? 1.0f: denominator;
                     grad *= (target_idx[blockIdx.x+k*gridDim.x]==ignore_index)? 0.0f: 1.0f;
                     grad_input[tidx] = grad;
@@ -440,7 +459,9 @@ torch::Tensor CrossEntropyLossBackward(
 
     float* grad_input_ptr = (float*)grad_input.data_ptr();
 
-    int ignore_cnt = torch::sum(target==ignore_index).item().toUInt32();
+    torch::Tensor ignore_cnt = torch::zeros({1},options);
+    ignore_cnt = ignore_cnt.contiguous();
+    float* ignore_cnt_ptr = (float*)ignore_cnt.data_ptr();
     // std::cout << "ignore_cnt:" << ignore_cnt <<std::endl;
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
@@ -459,7 +480,7 @@ torch::Tensor CrossEntropyLossBackward(
         n,
         input.numel(),
         ignore_index,
-        ignore_cnt 
+        ignore_cnt_ptr 
     );
 
     // if(!torch::all(torch::logical_not(torch::isnan(grad_input))).item().toBool() ) std::cout << "Assert nan grad_input(after crossentropy backward): " << std::endl;
