@@ -35,7 +35,6 @@ __global__ void EmbeddingForwardKernel(
 **/
 torch::Tensor EmbeddingForward(const torch::Tensor &_weight, const torch::Tensor &_indices)
 {
-    //Check argument's tensors are on cuda.
     check_tensor_on_cuda(_weight, "weight", __func__);
     check_tensor_on_cuda(_indices, "indices", __func__);
 
@@ -44,14 +43,14 @@ torch::Tensor EmbeddingForward(const torch::Tensor &_weight, const torch::Tensor
     int numElements = _indices.numel();
 
     torch::Tensor weight = _weight.contiguous();
-    torch::Tensor indices = _indices.contiguous();
+    torch::Tensor indices = _indices.contiguous().to(torch::kInt32);
 
     auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
     torch::Tensor out = torch::zeros({numElements/n,n,m}, options);
 
-    float* weight_ptr = (float*)weight.data_ptr();
-    int* indices_ptr = (int*)indices.data_ptr();
-    float* out_ptr = (float*)out.data_ptr();
+    float* weight_ptr = weight.data_ptr<float>();
+    int32_t* indices_ptr = indices.data_ptr<int32_t>();
+    float* out_ptr = out.data_ptr<float>();
 
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
@@ -84,7 +83,7 @@ __global__ void EmbeddingBackwardKernel(
     float *grad, 
     int *indices,
     float *out,
-    int padding_idx,
+    int64_t padding_idx,
     int grad_columns,
     int indecies_columns,
     int indecies_numel
@@ -94,8 +93,9 @@ __global__ void EmbeddingBackwardKernel(
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if(i < grad_columns){
+        // i deals with each column of out
         for(int j=0;j<indecies_numel;j++){
-            out[indices[j]*grad_columns+i] += (indices[j]!=padding_idx)? grad[j*grad_columns+i] : (0);
+            out[indices[j]*grad_columns+i] += (indices[j]!=padding_idx)? grad[j*grad_columns+i] : (0.0f);
         }
     }
 
