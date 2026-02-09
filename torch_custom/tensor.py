@@ -140,7 +140,7 @@ class _fork(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, dout1, dout2):
-        dx = add(dout1, dout2)
+        dx = add_forward(dout1, dout2)
         # the number of returns are same as forward argumnets number
         return dx
 

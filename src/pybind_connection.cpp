@@ -43,9 +43,9 @@ py::object LinearForwardWrapper(py::handle input, py::handle weight, py::object 
 
     if (bias.is_none()){
         out_tsr = LinearForward(input_tsr, weight_tsr, std::nullopt);
-    }
-    else{
-        torch::Tensor bias_tsr = bias.cast<torch::Tensor>();
+        }
+        else{
+            torch::Tensor bias_tsr = bias.cast<torch::Tensor>();
         out_tsr = LinearForward(input_tsr, weight_tsr, bias_tsr);
     }
     return py::cast(std::move(out_tsr));
@@ -438,7 +438,7 @@ py::object AddWrapper(py::handle x1, py::handle x2)
     torch::Tensor x2_tsr = x2.cast<torch::Tensor>();
     torch::Tensor out_tsr;
 
-    out_tsr = add(x1_tsr, x2_tsr);
+    out_tsr = Add(x1_tsr, x2_tsr);
 
     return py::cast(std::move(out_tsr));
 }

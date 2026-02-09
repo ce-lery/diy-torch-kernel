@@ -8,12 +8,12 @@
 #include "add.h"
 #include "utility.h"
 
-__global__ void AddKernel(float *a, const float *b, int numElements)
+__global__ void AddKernel(float *out, const float *a, const float *b, int numElements)
 {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (i < numElements) {
-        a[i] = a[i] + b[i];
+        out[i] = a[i] + b[i];
     }
 }
 
@@ -26,25 +26,30 @@ torch::Tensor Add(torch::Tensor &a, torch::Tensor &b)
 
     a = a.contiguous();
     b = b.contiguous();
+    torch::Tensor out = torch::empty_like(a);
 
     float* a_ptr = (float*)a.data_ptr();
     float* b_ptr = (float*)b.data_ptr();
+    float* out_ptr = (float*)out.data_ptr();
 
     // Launch the Vector Add CUDA Kernel
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
-    AddKernel<<<blocksPerGrid, threadsPerBlock>>>(a_ptr, b_ptr, numElements);
+    AddKernel<<<blocksPerGrid, threadsPerBlock>>>(out_ptr, a_ptr, b_ptr, numElements);
 
-    return a;
+    return out;
 }
 
 __global__ void MulKernel(float *a, const float *b, int numElements)
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
-
-    if (i < numElements) {
-        a[i] = a[i] * b[i];
-    }
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    int stride = gridDim.x * blockDim.x;
+    //if (i < numElements) {
+        // grid-stride loop
+        for(int i=idx;i<numElements;i+=stride){
+            a[i] = a[i]*b[i];
+        }
+    //}
 }
 
 torch::Tensor Mul(torch::Tensor &a, torch::Tensor &b)
@@ -59,19 +64,20 @@ torch::Tensor Mul(torch::Tensor &a, torch::Tensor &b)
     float* a_ptr = (float*)a.data_ptr();
     float* b_ptr = (float*)b.data_ptr();
 
-    int threadsPerBlock = 256;
-    int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
-    MulKernel<<<blocksPerGrid, threadsPerBlock>>>(a_ptr, b_ptr, numElements);
+    //int threadsPerBlock = 256;
+    //int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
+    //int blocksPerGrid = 1024;
+    MulKernel<<<1024, 256>>>(a_ptr, b_ptr, numElements);
 
     return a;
 }
 
-__global__ void SubKernel(float *a, const float *b, int numElements)
+__global__ void SubKernel(float *a, const float* __restrict__ b, int numElements)
 {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (i < numElements) {
-        a[i] = a[i] - b[i];
+        a[i] -=  b[i];
     }
 }
 
