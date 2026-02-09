@@ -3,7 +3,7 @@
 ## Overview
 
 This repository is self-made torch cuda kernel library.  
-If you interested in the details of this repository, please refere [here](https://zenn.dev/selllous/articles/diy_llm_kernel).
+If you interested in the details of this repository, please refer [here](https://zenn.dev/selllous/articles/diy_llm_kernel).
 
 ## Getting Started
 
@@ -56,7 +56,7 @@ Please run as follows.
 ```bash
 uv sync
 uv run pytest tests/python -v
-# If you want to output, you run "uv run pytest --log-cli-level=INFO tests -v"
-# If you want to output with DEBUG level, you run "uv run pytest --log-cli-level=DEBUG tests -v"  
+# If you want to output, you run "uv run pytest --log-cli-level=INFO tests/python -v"
+# If you want to output with DEBUG level, you run "uv run pytest --log-cli-level=DEBUG tests/python -v"  
 ```
 
