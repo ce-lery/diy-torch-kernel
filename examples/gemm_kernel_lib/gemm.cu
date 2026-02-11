@@ -6,6 +6,7 @@
 #include <torch/extension.h>
 #include <cutlass/numeric_types.h>
 #include <cutlass/gemm/device/gemm.h>
+#include <cutlass/gemm/device/gemm_batched.h>
 
 //#include <cutlass/util/host_tensor.h>
 
@@ -14,7 +15,8 @@
 torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b)
 {
     // Define the GEMM operation
-    using CutlassGemm = cutlass::gemm::device::Gemm<
+    // refer: https://github.com/NVIDIA/cutlass/blob/main/examples/05_batched_gemm/batched_gemm.cu
+    using Gemm = cutlass::gemm::device::GemmBatched<
     float,                           // ElementA
     cutlass::layout::RowMajor,       // LayoutA
     float,                           // ElementB
@@ -27,22 +29,20 @@ torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b)
     >;
 
     // Define the problem size
-    int m = a.size(-2);//512;
-    int k = a.size(-1);//256;
-    int n = b.size(-1);//128;
+    int m     = a.size(-2);//512;
+    int k     = a.size(-1);//256;
+    int n     = b.size(-1);//128;
+    int batch = a.numel() / (m*k);
 
-    std::cout << "print" << std::endl;
-    std::cout << m << " " << k << " " << n << std::endl;
+    // std::cout << "print" << std::endl;
+    // std::cout << m << " " << k << " " << n << std::endl;
 
     float alpha = 1.0f;
     float beta = 0.0f;
 
     // Allocate device memory
-    // cutlass::HostTensor<cutlass::half_t, cutlass::layout::ColumnMajor> A({M, K});
-    // cutlass::HostTensor<cutlass::half_t, cutlass::layout::ColumnMajor> B({K, N});
-    // cutlass::HostTensor<cutlass::half_t, cutlass::layout::ColumnMajor> C({M, N});
     auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
-    torch::Tensor out = torch::zeros({m,n}, options);
+    torch::Tensor out = torch::zeros({batch,m,n}, options);
 
     a = a.contiguous();
     b = b.contiguous();
@@ -56,15 +56,21 @@ torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b)
     int ldc = n;    //leading dimension c (RowMajor)
     int ldd = n;    //leading dimension d (RowMajor)
 
+    long long int stride_a = (a.dim()==2)? 0 : m * k;  // element number of 1 batch of A
+    long long int stride_b = (b.dim()==2)? 0 : k * n;  // element number of 1 batch of B
+    long long int stride_c = (out.dim()==2)? 0 : m * n;  // element number of 1 batch of C
+    long long int stride_d = (out.dim()==2)? 0 : m * n;
+
     // Launch GEMM on the device
-    CutlassGemm gemm_operator;
-    CutlassGemm::Arguments args(
+    Gemm gemm_operator;
+    Gemm::Arguments args(
         {m, n, k},
-        {ptrA, lda},            // TensorRef to A device tensor
-        {ptrB, ldb},            // TensorRef to B device tensor
-        {ptrC, ldc},            // TensorRef to C device tensor
-        {ptrD, ldd},            // TensorRef to D device tensor
-        {alpha, beta}           // epilogue operation arguments
+        {ptrA, lda}, stride_a,  // TensorRef to A device tensor
+        {ptrB, ldb}, stride_b,  // TensorRef to B device tensor
+        {ptrC, ldc}, stride_c,  // TensorRef to C device tensor
+        {ptrD, ldd}, stride_d,  // TensorRef to D device tensor
+        {alpha, beta},           // epilogue operation arguments
+        batch
     );
     cutlass::Status status = gemm_operator(args);
 
