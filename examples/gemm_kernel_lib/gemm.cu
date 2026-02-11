@@ -12,26 +12,17 @@
 
 #include "gemm.h"
 
-torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b)
+torch::Tensor CutlassGemmKernel(
+    torch::Tensor &a, 
+    torch::Tensor &b,
+    bool transpose_a = false,
+    bool transpose_b = false
+)
 {
-    // Define the GEMM operation
-    // refer: https://github.com/NVIDIA/cutlass/blob/main/examples/05_batched_gemm/batched_gemm.cu
-    using Gemm = cutlass::gemm::device::GemmBatched<
-    float,                           // ElementA
-    cutlass::layout::RowMajor,       // LayoutA
-    float,                           // ElementB
-    cutlass::layout::RowMajor,       // LayoutB
-    float,                           // ElementOutput
-    cutlass::layout::RowMajor,       // LayoutOutput
-    float,                           // ElementAccumulator
-    cutlass::arch::OpClassSimt,      // tag indicating Tensor Cores
-    cutlass::arch::Sm89              // tag indicating target GPU compute architecture
-    >;
-
     // Define the problem size
-    int m     = a.size(-2);//512;
-    int k     = a.size(-1);//256;
-    int n     = b.size(-1);//128;
+    int m     = (transpose_a)? a.size(-1) : a.size(-2);//512;
+    int k     = (transpose_a)? a.size(-2) : a.size(-1);//256;
+    int n     = (transpose_b)? b.size(-2): b.size(-1);//128;
     int batch = a.numel() / (m*k);
 
     // std::cout << "print" << std::endl;
@@ -51,8 +42,8 @@ torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b)
     float const *ptrC = out.data_ptr<float>();
     float       *ptrD = out.data_ptr<float>();
 
-    int lda = k;    //leading dimension a (RowMajor)
-    int ldb = n;    //leading dimension b (RowMajor)
+    int lda = (transpose_a)? m : k;    //leading dimension a (RowMajor)
+    int ldb = (transpose_b)? k : n;    //leading dimension b (RowMajor)
     int ldc = n;    //leading dimension c (RowMajor)
     int ldd = n;    //leading dimension d (RowMajor)
 
@@ -61,18 +52,96 @@ torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b)
     long long int stride_c = (out.dim()==2)? 0 : m * n;  // element number of 1 batch of C
     long long int stride_d = (out.dim()==2)? 0 : m * n;
 
-    // Launch GEMM on the device
-    Gemm gemm_operator;
-    Gemm::Arguments args(
-        {m, n, k},
-        {ptrA, lda}, stride_a,  // TensorRef to A device tensor
-        {ptrB, ldb}, stride_b,  // TensorRef to B device tensor
-        {ptrC, ldc}, stride_c,  // TensorRef to C device tensor
-        {ptrD, ldd}, stride_d,  // TensorRef to D device tensor
-        {alpha, beta},           // epilogue operation arguments
-        batch
-    );
-    cutlass::Status status = gemm_operator(args);
+    // Define the GEMM operation
+
+    cutlass::Status status;
+    if(transpose_a&&transpose_b){
+        // refer: https://github.com/NVIDIA/cutlass/blob/main/examples/05_batched_gemm/batched_gemm.cu
+        using Gemm = cutlass::gemm::device::GemmBatched<
+            float, cutlass::layout::ColumnMajor,    
+            float, cutlass::layout::ColumnMajor,       
+            float, cutlass::layout::RowMajor,
+            float, cutlass::arch::OpClassSimt, cutlass::arch::Sm89>;
+        // Launch GEMM on the device
+        Gemm::Arguments args(
+            {m, n, k},
+            {ptrA, lda}, stride_a,  // TensorRef to A device tensor
+            {ptrB, ldb}, stride_b,  // TensorRef to B device tensor
+            {ptrC, ldc}, stride_c,  // TensorRef to C device tensor
+            {ptrD, ldd}, stride_d,  // TensorRef to D device tensor
+            {alpha, beta},           // epilogue operation arguments
+            batch
+        );
+        Gemm gemm_operator;
+        status = gemm_operator(args);
+    }
+    else if(transpose_a){
+        // refer: https://github.com/NVIDIA/cutlass/blob/main/examples/05_batched_gemm/batched_gemm.cu
+        using Gemm = cutlass::gemm::device::GemmBatched<
+            float, cutlass::layout::ColumnMajor,    
+            float, cutlass::layout::RowMajor,       
+            float, cutlass::layout::RowMajor,
+            float, cutlass::arch::OpClassSimt, cutlass::arch::Sm89>;
+        // Launch GEMM on the device
+        Gemm::Arguments args(
+            {m, n, k},
+            {ptrA, lda}, stride_a,  // TensorRef to A device tensor
+            {ptrB, ldb}, stride_b,  // TensorRef to B device tensor
+            {ptrC, ldc}, stride_c,  // TensorRef to C device tensor
+            {ptrD, ldd}, stride_d,  // TensorRef to D device tensor
+            {alpha, beta},           // epilogue operation arguments
+            batch
+        );
+        Gemm gemm_operator;
+        status = gemm_operator(args);
+    }
+    else if(transpose_b){
+        // refer: https://github.com/NVIDIA/cutlass/blob/main/examples/05_batched_gemm/batched_gemm.cu
+        using Gemm = cutlass::gemm::device::GemmBatched<
+            float, cutlass::layout::RowMajor,    
+            float, cutlass::layout::ColumnMajor,       
+            float, cutlass::layout::RowMajor,
+            float, cutlass::arch::OpClassSimt, cutlass::arch::Sm89>;
+        // Launch GEMM on the device
+        Gemm::Arguments args(
+            {m, n, k},
+            {ptrA, lda}, stride_a,  // TensorRef to A device tensor
+            {ptrB, ldb}, stride_b,  // TensorRef to B device tensor
+            {ptrC, ldc}, stride_c,  // TensorRef to C device tensor
+            {ptrD, ldd}, stride_d,  // TensorRef to D device tensor
+            {alpha, beta},           // epilogue operation arguments
+            batch
+        );
+        Gemm gemm_operator;
+        status = gemm_operator(args);
+    }
+    else{
+        // refer: https://github.com/NVIDIA/cutlass/blob/main/examples/05_batched_gemm/batched_gemm.cu
+        using Gemm = cutlass::gemm::device::GemmBatched<
+            float,                           // ElementA
+            cutlass::layout::RowMajor,       // LayoutA
+            float,                           // ElementB
+            cutlass::layout::RowMajor,       // LayoutB
+            float,                           // ElementOutput
+            cutlass::layout::RowMajor,       // LayoutOutput
+            float,                           // ElementAccumulator
+            cutlass::arch::OpClassSimt,      // tag indicating Tensor Cores
+            cutlass::arch::Sm89              // tag indicating target GPU compute architecture
+        >;
+        // Launch GEMM on the device
+
+        Gemm::Arguments args(
+            {m, n, k},
+            {ptrA, lda}, stride_a,  // TensorRef to A device tensor
+            {ptrB, ldb}, stride_b,  // TensorRef to B device tensor
+            {ptrC, ldc}, stride_c,  // TensorRef to C device tensor
+            {ptrD, ldd}, stride_d,  // TensorRef to D device tensor
+            {alpha, beta},           // epilogue operation arguments
+            batch
+        );
+        Gemm gemm_operator;
+        status = gemm_operator(args);
+    }
 
     if (status != cutlass::Status::kSuccess) {
         std::cout << "error" << std::endl;
