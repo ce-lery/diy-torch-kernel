@@ -26,5 +26,5 @@ export CUDACXX=/usr/local/cuda/bin/nvcc
 mkdir build && cd build
 cmake .. -DCUTLASS_NVCC_ARCHS=89 
 
-make cutlass_profiler -j12
+# make cutlass_profiler -j12
 cd ../../

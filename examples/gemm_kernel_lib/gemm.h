@@ -1,3 +1,3 @@
 #pragma once
 
-torch::Tensor CutlassGemm(torch::Tensor &a, torch::Tensor &b);
+torch::Tensor CutlassGemmKernel(torch::Tensor &a, torch::Tensor &b);

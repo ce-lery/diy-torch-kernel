@@ -10,11 +10,23 @@ find_package(Torch REQUIRED)
 
 find_library(TORCH_PYTHON_LIBRARY torch_python PATH "${TORCH_INSTALL_PREFIX}/lib")
 
+if (CUTLASS_DIR)
+  message(STATUS "Using CUTLASS specified at ${CUTLASS_DIR}.")
+  list(APPEND CMAKE_PREFIX_PATH ${CUTLASS_DIR})
+endif()
+
+# find_package(NvidiaCutlass 2.0 REQUIRED)
+set(CUTLASS_DIR "${CMAKE_SOURCE_DIR}/cutlass")
+
+message(STATUS "CUTLASS: ${NvidiaCutlass_DIR}")
+
 include_directories(
 	${PYTHON_INCLUDE_DIRS}
 	./pybind11/include
 	${CMAKE_CURRENT_SOURCE_DIR}
 	${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}
+	${CUTLASS_DIR}/include
+  	#${CUTLASS_DIR}/tools/util/include
 )
 
 link_directories(/usr/local/cuda/lib64)

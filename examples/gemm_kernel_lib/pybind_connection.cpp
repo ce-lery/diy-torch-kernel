@@ -10,7 +10,7 @@ py::object CutlassGemmWrapper(py::handle a, py::handle b)
 	torch::Tensor b_tsr = b.cast<torch::Tensor>();
 	torch::Tensor out_tsr;
 
-	out_tsr = CutlassGemm(a_tsr, b_tsr);	
+	out_tsr = CutlassGemmKernel(a_tsr, b_tsr);	
 	return py::cast(std::move(out_tsr));
 }
 
