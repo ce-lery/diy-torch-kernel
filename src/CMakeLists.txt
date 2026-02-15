@@ -17,6 +17,16 @@ find_package(Torch REQUIRED)
 # https://github.com/pytorch/pytorch/issues/108041#issuecomment-1753895665
 find_library(TORCH_PYTHON_LIBRARY torch_python PATH "${TORCH_INSTALL_PREFIX}/lib")
 
+if (CUTLASS_DIR)
+  message(STATUS "Using CUTLASS specified at ${CUTLASS_DIR}.")
+  list(APPEND CMAKE_PREFIX_PATH ${CUTLASS_DIR})
+endif()
+
+# find_package(NvidiaCutlass 2.0 REQUIRED)
+set(CUTLASS_DIR "${CMAKE_SOURCE_DIR}/cutlass")
+
+message(STATUS "CUTLASS: ${NvidiaCutlass_DIR}")
+
 message("TORCH_INSTALL_PREFIX value is: " "${TORCH_INSTALL_PREFIX}")
 message("TORCH_LIBRARIES value is: " "${TORCH_INSTALL_PREFIX}")
 message("TORCH_PYTHON_LIBRARY value is: " "${TORCH_PYTHON_LIBRARY}")
@@ -27,6 +37,8 @@ include_directories(
     ./pybind11/include
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}
+    ${CUTLASS_DIR}/include
+  	#${CUTLASS_DIR}/tools/util/include
     )
 
 link_directories(
@@ -41,7 +53,8 @@ cuda_add_library(torch_custom_kernel SHARED
   activation.cu
   add.cu 
   #matmul.cu
-  matmul_cublas.cu
+  #matmul_cublas.cu
+  matmul_cutlass.cu
   linear.cpp
   fp32_math.cu
   pybind_connection.cpp

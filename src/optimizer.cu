@@ -92,11 +92,11 @@ __global__ void AdamwKernel(
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (i < numElements) {
-        m[i] = (beta1)*m[i] + (1-beta1)*dparam[i];
-        v[i] = (beta2)*v[i] + (1-beta2)*(powf(float(dparam[i]),2));
+        m[i] = (beta1)*m[i] + (1.0f-beta1)*dparam[i];
+        v[i] = (beta2)*v[i] + (1.0f-beta2)*(powf(float(dparam[i]),2));
 
         param[i] = param[i] - (lr*weight_decay)*param[i];
-        param[i] = param[i] - ((lr)*(m[i]/(1-beta1t))/((sqrtf(float(v[i]/(1-beta2t))))+(eps)));
+        param[i] = param[i] - ((lr)*(m[i]/(1.0f-beta1t))/((sqrtf(float(v[i]/(1.0f-beta2t))))+(eps)));
     }
 
 }

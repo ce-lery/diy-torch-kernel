@@ -18,7 +18,7 @@ __global__ void SumRowwiseKernel(
     int row = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (row < numRows) {
-        float sum = (0);
+        float sum = (0.0f);
         for (int col=0;col<numColumns;++col)  sum += a[row*numColumns+col];
         out[row]=sum;
     }
@@ -58,7 +58,7 @@ __global__ void SumColumnwiseKernel(
     int col = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (col < numColumns) {
-        float sum = float(0);
+        float sum = 0.0f;
         for (int row=0;row<numRows;++row){
             sum += a[row*numColumns+col];
         }
@@ -97,7 +97,7 @@ __global__ void SumForwardKernel(
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if(i < numElements && i%numColumns==0){
-        float tmp=0;
+        float tmp=0.0f;
         for(int k=0;k<numColumns;k++){
             tmp = (k==0)? float(x[i+k]): tmp+float(x[i+k]);
         }
@@ -173,7 +173,8 @@ __global__ void SumBatchwiseKernel(
     float *out,
     int numRows,
     int numColumns,
-    int numBatch
+    int numBatch,
+    int numElements
 )
 {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
@@ -183,6 +184,52 @@ __global__ void SumBatchwiseKernel(
             out[i] += x[i+k*numColumns*numRows];
         }
     }
+
+    // int idx = blockDim.x*blockIdx.x + threadIdx.x;
+    // int each_batch_elements = numColumns*numRows;
+
+    // // each block sum batch dim
+    // if(idx < each_batch_elements*blockDim.x){
+
+    //     // grid stride loop
+    //     for(int stride=0;stride<each_batch_elements;stride+=gridDim.x){
+    //         float sum_val = 0.0f;
+    //         // block stride loop. 
+    //         for(int batch=threadIdx.x;batch<numBatch;batch+=blockDim.x)   sum_val += x[batch*each_batch_elements+blockIdx.x+stride];
+
+    //         // shfl_down_sync1 in each warp
+    //         #pragma unroll
+    //         for(int i=16;i>0;i/=2)   sum_val+=__shfl_down_sync(0xffffffff,sum_val,i);
+
+    //         __shared__ float smem[32];
+    //         int laneID = threadIdx.x%32;
+    //         int warpID = threadIdx.x/32;
+    //         // initialization all smem
+    //         if(warpID==0)   smem[laneID]=0.0f;
+    //         __syncthreads();
+
+    //         // copy each warp's lane0 sum_val to smem
+    //         if(laneID==0)   smem[warpID] = sum_val;
+    //         __syncthreads();
+
+    //         // shfl_down_sync2
+    //         if(warpID==0){
+    //             sum_val = smem[laneID];
+    //             #pragma unroll
+    //             for(int i=16;i>0;i/=2)   sum_val+=__shfl_down_sync(0xffffffff,sum_val,i);
+    //             smem[laneID] = sum_val;
+    //         }
+    //         __syncthreads();
+
+    //         // copy smem[0] to out[tidx] in each block
+    //         if(threadIdx.x==0){
+    //             int tidx = blockIdx.x+stride;
+    //             // int tidx = blockIdx.x;
+
+    //             out[tidx] = smem[0];
+    //         }
+    //     }
+    // }
 }
 
 
@@ -205,9 +252,10 @@ torch::Tensor SumBatchwise(const torch::Tensor &_x)
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
+    // int blocksPerGrid = 4096;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     float batch_size = numElements/(m*n);
-    SumBatchwiseKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,out_ptr,m,n,batch_size);
+    SumBatchwiseKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,out_ptr,m,n,batch_size,numElements);
 
     return out;
 }
