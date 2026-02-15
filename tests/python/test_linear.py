@@ -43,14 +43,14 @@ class TestLinear(unittest.TestCase):
         torch_fix_seed(42)
         model_sm = Linear(2,3).to(torch.float32).to("cuda")
         out_sm = model_sm(x)
-        logger.info(f"\nout_sm:\n{out_sm}")
+        logger.info(f"\nout_sm {out_sm.shape}):\n{out_sm}")
         logger.info(f"\nmodel_sm.weight.data:\n{model_sm.weight.data}")
         logger.info(f"\nmodel_sm.bias.data:\n{model_sm.bias.data}")
 
         torch_fix_seed(42)
         model = nn.Linear(2,3).to(torch.float32).to("cuda")
         out = model(x)
-        logger.info(f"\nout:\n{out}")
+        logger.info(f"\nout {out.shape}:\n{out}")
         logger.info(f"\nmodel.weight.data:\n{model.weight.data}")
         logger.info(f"\nmodel.bias.data:\n{model.bias.data}")
 
@@ -117,14 +117,14 @@ class TestLinear(unittest.TestCase):
         torch_fix_seed(42)
         model_sm = Linear(2,3).to(torch.float32).to("cuda")
         out_sm = model_sm(x)
-        logger.info(f"\nout_sm:\n{out_sm}")
+        logger.info(f"\nout_sm {out_sm.shape}):\n{out_sm}")
         logger.info(f"\nmodel_sm.weight.data:\n{model_sm.weight.data}")
         logger.info(f"\nmodel_sm.bias.data:\n{model_sm.bias.data}")
 
         torch_fix_seed(42)
         model = nn.Linear(2,3).to(torch.float32).to("cuda")
         out = model(x)
-        logger.info(f"\nout:\n{out}")
+        logger.info(f"\nout {out.shape}):\n{out}")
         logger.info(f"\nmodel.weight.data:\n{model.weight.data}")
         logger.info(f"\nmodel.bias.data:\n{model.bias.data}")
 

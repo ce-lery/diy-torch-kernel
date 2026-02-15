@@ -76,17 +76,18 @@ class EmbeddingsAnswer(nn.Module):
         # 入力系列に対する位置IDを作成
         seq_length = input_ids.size(1)
         position_ids = torch.arange(seq_length, dtype=torch.long, device=input_ids.device).unsqueeze(0)
-        #print("position_ids:",position_ids)
+        # print("position_ids:",position_ids)
         # トークン埋め込みと位置埋め込みを作成
         token_embeddings = self.token_embeddings(input_ids) # vocab_size行hidden_size列のtensorにマッピング
-        #print("token embedding:\n",token_embeddings)
+        # print("token embedding:\n",token_embeddings)
         position_embeddings = self.position_embeddings(position_ids)
-        #print("position embedding:\n",position_embeddings)
+        # print("position embedding:\n",position_embeddings)
         # トークン埋め込みと位置埋め込みを組み合わせる
         hidden_state = token_embeddings + position_embeddings
-        #print("hidden state:\n",hidden_state)
+        # print("hidden state:\n",hidden_state)
         # hidden_state = self.layer_norm(hidden_state)  # 層正規化
         hidden_state = self.dropout(hidden_state)  # ドロップアウト
+        # print("hidden state after drop:\n",hidden_state)
         return hidden_state
 
 def scaled_dot_product_attention(query, key, value, mask=None):
@@ -124,7 +125,7 @@ class ATConfig:
     num_heads = 2
     attn_pdrop = 0
     resid_pdrop = 0
-    embd_pdrop = 0
+    embed_pdrop = 0
     seed = 1337
     intermediate_size = hidden_size*4
     vocab_size = 5
@@ -225,9 +226,13 @@ class BlockAnswer(nn.Module):
     def forward(self, x):
         # https://pytorch.org/docs/stable/generated/torch.nn.LayerNorm.html
         # Masked Multi-head Attention+add(residual connection）+layernorm: https://data-analytics.fun/2020/07/16/understanding-layer-normalization/
+        # print(f"x1({x.shape}):\n",x)
+        # print(f"x2({self.attn(self.ln1(x)).shape}):\n ",self.attn(self.ln1(x)))
         x = x + self.attn(self.ln1(x))
 
         # (Feed Forward）+ add(residual connection）+layernorm: https://data-analytics.fun/2020/07/16/understanding-layer-normalization/
+        # print(f"x3({x.shape})\n",x)
+        # print(f"x4({self.feed_forward(self.ln2(x)).shape}):\n ",self.feed_forward(self.ln2(x)))
         x = x + self.feed_forward(self.ln2(x))
         return x
 

@@ -20,7 +20,7 @@ from torch import optim
 
 from torch_custom.nn import cross_entropy
 import torch.nn.functional as F
-
+import copy
 
 logger = logging.getLogger(__name__)
 
@@ -245,14 +245,20 @@ class TestBlock(unittest.TestCase):
         x = x.to(torch.float32).to("cuda")
 
         torch.manual_seed(config.seed)
+        # print("\nblock_sm")
         block = Block(config)
         out_sm = block(x)
         logger.info(f"out_sm ({out_sm.shape}):\n{out_sm}")
 
+        x1 =  torch.Tensor([[[0.1,0.2,0.3,0.4],[0.5,0.6,0.7,0.8],[0.9,1.0,1.1,1.2]],
+                                [[0.2,0.3,0.4,0.5],[0.6,0.7,0.8,0.9],[1.0,1.1,1.2,1.3]]]).requires_grad_(True)
+        x1 = x1.to(torch.float32).to("cuda")
         torch.manual_seed(config.seed)
         random.seed(config.seed)
+        # print("block")
+
         block = BlockAnswer(config)
-        out = block(x)
+        out = block(x1)
         logger.info(f"out ({out.shape}):\n{out}")
 
         assert torch.allclose(out_sm.data, out.data, atol=1e-02)
@@ -421,8 +427,8 @@ def torch_fix_seed(seed):
 
 def create_gpt2_dataset():
     """create dummy dataset"""
-    X = torch.randint(0,32000,(8,256))
-    y = torch.randint(0,32000,(8,256))
+    X = torch.randint(0,32000,(12,256))
+    y = torch.randint(0,32000,(12,256))
 
     X = X
     y = y
@@ -481,7 +487,7 @@ class TestDummyTrain(unittest.TestCase):
         optimizer = optim.AdamW(model.parameters(),lr=1e-4,weight_decay=0.1)
 
         params2 = [model2.embedding.token_embeddings.weight,
-                #model2.embedding.position_embeddings.weight,
+                model2.embedding.position_embeddings.weight,
                 model2.ln.weight, model2.ln.bias, model2.ln.alpha, 
                 model2.lm_head.weight
                 ]
@@ -504,12 +510,24 @@ class TestDummyTrain(unittest.TestCase):
 
             logger.info(f">>> iter: {iter}")
             y_pred = model(X)
+            #print("y_pred.shape",y_pred.shape)
+            #print("y.shape",y.shape)
+            #print("y_pred:",y_pred)
+            #print("y:",y)
             loss = F.cross_entropy(y_pred.flatten(0, 1), y.flatten())
             loss.backward()
 
             y_pred2 = model2(X2.to(torch.int32))
+            #print("y_pred2.shape",y_pred2.shape)
+            #print("y2.shape",y2.shape)
+            #print("y_pred2:",y_pred2)
+            #print("y2:",y2)
+            logger.debug(f"Previous loss.backward()")
+            # logger.debug(f"model.embedding.token_embeddings.weight.data:\n{model.embedding.token_embeddings.weight.data}")
+            # logger.debug(f"model2.embedding.token_embeddings.weight.data:\n{model2.embedding.token_embeddings.weight.data}")
+             
             loss2 = cross_entropy(y_pred2.flatten(0, 1), y2.flatten().to(torch.int32))
-            #loss2 = F.cross_entropy(y_pred2.flatten(0, 1), y2.flatten())
+            # loss2 = F.cross_entropy(y_pred2.flatten(0, 1), y2.flatten())
             loss2.backward()
 
             # print(f"self.embedding.token_embeddings.weight shape:{model2.embedding.token_embeddings.weight.shape}")
@@ -533,33 +551,50 @@ class TestDummyTrain(unittest.TestCase):
                 logger.info(f"loss:{loss}")
                 logger.info(f"loss2:{loss2}")
                 logger.debug(f">>> data")
+                logger.debug(f"y.data:\n{y.data}")
+                logger.debug(f"y2.data:\n{y2.data}")
+                # count 0 in y2
+                # logger.info(f"0 number of y2:{torch.sum(y2==0).item()}")
                 logger.debug(f"model.embedding.token_embeddings.weight.data:\n{model.embedding.token_embeddings.weight.data}")
                 logger.debug(f"model2.embedding.token_embeddings.weight.data:\n{model2.embedding.token_embeddings.weight.data}")
                 logger.debug(f"model.embedding.position_embeddings.weight.data:\n{model.embedding.position_embeddings.weight.data}")
                 logger.debug(f"model2.embedding.position_embeddings.weight.data:\n{model2.embedding.position_embeddings.weight.data}")
-                logger.debug(f"model.ln.weight.data:\n{model.ln.weight.data}")
-                logger.debug(f"model2.ln.weight.data:\n{model2.ln.weight.data}")
-                logger.debug(f"model.ln.bias.data:\n{model.ln.bias.data}")
-                logger.debug(f"model2.ln.bias.data:\n{model2.ln.bias.data}")
-                logger.debug(f"model.ln.alpha.data:\n{model.ln.alpha.data}")
-                logger.debug(f"model2.ln.alpha.data:\n{model2.ln.alpha.data}")
-                logger.debug(f"model.lm_head.weight.data:\n{model.lm_head.weight.data}")
-                logger.debug(f"model2.lm_head.weight.data:\n{model2.lm_head.weight.data}")
+                # logger.debug(f"model.ln.weight.data:\n{model.ln.weight.data}")
+                # logger.debug(f"model2.ln.weight.data:\n{model2.ln.weight.data}")
+                # logger.debug(f"model.ln.bias.data:\n{model.ln.bias.data}")
+                # logger.debug(f"model2.ln.bias.data:\n{model2.ln.bias.data}")
+                # logger.debug(f"model.ln.alpha.data:\n{model.ln.alpha.data}")
+                # logger.debug(f"model2.ln.alpha.data:\n{model2.ln.alpha.data}")
+                # logger.debug(f"model.lm_head.weight.data:\n{model.lm_head.weight.data}")
+                # logger.debug(f"model2.lm_head.weight.data:\n{model2.lm_head.weight.data}")
 
                 logger.debug(f">>> grad")
                 logger.debug(f"model.embedding.token_embeddings.weight.grad:\n{model.embedding.token_embeddings.weight.grad}")
                 logger.debug(f"model2.embedding.token_embeddings.weight.grad:\n{model2.embedding.token_embeddings.weight.grad}")
                 logger.debug(f"model.embedding.position_embeddings.weight.grad:\n{model.embedding.position_embeddings.weight.grad}")
                 logger.debug(f"model2.embedding.position_embeddings.weight.grad:\n{model2.embedding.position_embeddings.weight.grad}")
-                logger.debug(f"model.ln.weight.grad:\n{model.ln.weight.grad}")
-                logger.debug(f"model2.ln.weight.grad:\n{model2.ln.weight.grad}")
-                logger.debug(f"model.ln.bias.grad:\n{model.ln.bias.grad}")
-                logger.debug(f"model2.ln.bias.grad:\n{model2.ln.bias.grad}")
-                logger.debug(f"model.ln.alpha.grad:\n{model.ln.alpha.grad}")
-                logger.debug(f"model2.ln.alpha.grad:\n{model2.ln.alpha.grad}")
-                logger.debug(f"model.lm_head.weight.grad:\n{model.lm_head.weight.grad}")
-                logger.debug(f"model2.lm_head.weight.grad:\n{model2.lm_head.weight.grad}")
+                # logger.debug(f"model.ln.weight.grad:\n{model.ln.weight.grad}")
+                # logger.debug(f"model2.ln.weight.grad:\n{model2.ln.weight.grad}")
+                # logger.debug(f"model.ln.bias.grad:\n{model.ln.bias.grad}")
+                # logger.debug(f"model2.ln.bias.grad:\n{model2.ln.bias.grad}")
+                # logger.debug(f"model.ln.alpha.grad:\n{model.ln.alpha.grad}")
+                # logger.debug(f"model2.ln.alpha.grad:\n{model2.ln.alpha.grad}")
+                # logger.debug(f"model.lm_head.weight.grad:\n{model.lm_head.weight.grad}")
+                # logger.debug(f"model2.lm_head.weight.grad:\n{model2.lm_head.weight.grad}")
+                # # logger.debug(f"model.dlogits:\n{model.dlogits}")
+                # logger.debug(f"model2.dlogits:\n{model2.dlogits}")
+                # assert torch.allclose(model2.dlogits, model.dlogits.to(torch.float32), atol=1e-02)
 
+                # assert  (torch.all(~(torch.isnan(model2.embedding.token_embeddings.weight.grad)))), "`nan` is included."
+                # assert  (torch.all(~(torch.isnan(model2.embedding.position_embeddings.weight.grad)))), "`nan` is included."
+                # assert  (torch.all(~(torch.isnan(model2.ln.weight.grad)))), "Linear Backward:`nan` is included."
+                # assert  (torch.all(~(torch.isnan(model2.ln.bias.grad)))), "Linear Backward:`nan` is included."
+                # assert  (torch.all(~(torch.isnan(model2.ln.alpha.grad)))), "Linear Backward:`nan` is included."
+                # assert  (torch.all(~(torch.isnan(model2.lm_head.weight.grad)))), "Linear Backward:`nan` is included."
+                # assert torch.allclose(model2.lm_head.weight.grad, model.lm_head.weight.grad.to(torch.float32), atol=1e-02)
+
+
+            """
                 for i in range(config.num_blocks):
                     logger.debug(f">>> data")
                     logger.debug(f"model.decoder[{i}].ln1.weight.data:\n{model.decoder[i].ln1.weight.data}")
@@ -620,8 +655,10 @@ class TestDummyTrain(unittest.TestCase):
                     logger.debug(f"model2.decoder[{i}].feed_forward.c_proj.weight.grad:\n{model2.decoder[i].feed_forward.c_proj.weight.grad}")
                     logger.debug(f"model.decoder[{i}].feed_forward.c_proj.bias.grad:\n{model.decoder[i].feed_forward.c_proj.bias.grad}")
                     logger.debug(f"model2.decoder[{i}].feed_forward.c_proj.bias.grad:\n{model2.decoder[i].feed_forward.c_proj.bias.grad}")
-                    break
+                    # break
 
+                # assert  (torch.all(~(torch.isnan(model2.dlogits)))), "`nan` is included in dlogits."
+            """
 
             optimizer.step()
             optimizer2.step()

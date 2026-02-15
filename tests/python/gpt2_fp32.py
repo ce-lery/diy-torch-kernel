@@ -4,6 +4,7 @@ import torch.nn.functional as F
 import logging
 import random
 import torch.nn as nn
+from torch_custom.tensor import spy 
 
 class GPTConfig:
     def __init__(self,**kwargs):
@@ -266,6 +267,9 @@ class GPT2Answer(nn.Module):
         #     logits = self.lm_head(x[:, [-1], :]) # note: using list [-1] to preserve the time dim
         #     loss = None
         logits = self.lm_head(x)
+
+        # logits = spy(logits,self.dlogits)   #TODO: remove here. spy of dx before input lm_head.backward
+
         return logits
 
     @torch.no_grad()

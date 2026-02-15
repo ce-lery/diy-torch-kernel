@@ -143,6 +143,47 @@ class TestDyt(unittest.TestCase):
         assert torch.allclose(dyt_sm.bias.grad, dyt.bias.grad, atol=1e-02)
         assert torch.allclose(dyt_sm.dx.data, x.grad.to(torch.float32), atol=1e-02)
 
+    def test_backward_3d2(self):
+
+        torch.manual_seed(0)
+        x = torch.randn((8,256,512))
+        x = x.to("cuda").to(torch.float32)
+        logger.debug(f"\nx:\n{x}")
+
+        dyt_sm = Dyt(num_features=x.size(-1),debug=True).to("cuda")
+        out_sm = dyt_sm(x)
+        sum_sm = Sum()
+        out_sm = sum_sm(out_sm)
+        with torch.no_grad():
+            logger.debug(f"\nout_sm:{out_sm}")
+        out_sm.backward()
+        logger.debug(f"\ndyt_sm.alpha.grad:\n{dyt_sm.alpha.grad}")
+        logger.debug(f"\ndyt_sm.weight.grad:\n{dyt_sm.weight.grad}")
+        logger.debug(f"\ndyt_sm.bias.grad:\n{dyt_sm.bias.grad}")
+        logger.debug(f"\ndyt_sm.x.grad:\n{dyt_sm.dx.data}")
+
+        torch.manual_seed(0)
+        x = torch.randn((8,256,512))
+        x = x.to("cuda").requires_grad_(True)
+
+        dyt = DyTAnswer(x.size(-1)).to("cuda")
+        out = dyt(x)
+        #out = torch.sum(out)
+        out = out.sum()
+        with torch.no_grad():
+            logger.debug(f"\nout:{out}")
+        out.backward()
+
+        with torch.no_grad():
+            logger.debug(f"\ndyt.alpha.grad:\n{dyt.alpha.grad}")
+            logger.debug(f"\ndyt.weight.grad:\n{dyt.weight.grad}")
+            logger.debug(f"\ndyt.bias.grad:\n{dyt.bias.grad}")
+            logger.debug(f"\ndyt.x.grad:\n{x.grad}")
+
+        assert torch.allclose(dyt_sm.alpha.grad, dyt.alpha.grad, atol=1e-02)
+        assert torch.allclose(dyt_sm.weight.grad, dyt.weight.grad, atol=1e-02)
+        assert torch.allclose(dyt_sm.bias.grad, dyt.bias.grad, atol=1e-02)
+        assert torch.allclose(dyt_sm.dx.data, x.grad.to(torch.float32), atol=1e-02)
 
     def tearDown(self) -> None:
         return super().tearDown()
@@ -337,7 +378,7 @@ class TestCrossEntropy(unittest.TestCase):
 
         loss = F.cross_entropy(predictions, targets)
         loss_sm = cross_entropy(predictions.to(torch.float32), targets.to(torch.int32))
-        assert torch.allclose(loss_sm, loss, atol=1e-02)
+        assert torch.allclose(loss_sm, loss, atol=1e-04)
 
     def test_forward_with_ignore(self):
         predictions = torch.Tensor([[0.3367, 0.1288, 0.2345],
@@ -349,7 +390,7 @@ class TestCrossEntropy(unittest.TestCase):
         ignore_index=-1
         loss = F.cross_entropy(input=predictions, target=targets, ignore_index=ignore_index)
         loss_sm = cross_entropy(predictions.to(torch.float32), targets.to(torch.int32), ignore_index)
-        assert torch.allclose(loss_sm, loss, atol=1e-02)
+        assert torch.allclose(loss_sm, loss, atol=1e-04)
 
     def test_backward(self):
         x = torch.Tensor([[0.3367, 0.1288, 0.2345],
@@ -407,6 +448,34 @@ class TestCrossEntropy(unittest.TestCase):
         logger.debug(f"\ndx:\n{dx.data.to(torch.float32)}")
         logger.debug(f"\nx1.grad:\n{x1.grad}")
         assert torch.allclose(dx.data.to(torch.float32), x1.grad, atol=1e-01)
+
+    def test_backward_with_ignore2(self):
+        torch.manual_seed(0)
+        x = torch.randn(2048,32000).to(torch.float32).to("cuda").requires_grad_(True)
+        targets = torch.randint(0,2048,(2048,)).to(torch.long).to("cuda")
+
+        ignore_index=0
+        dx = torch.Tensor()
+        x = spy(x,dx)
+        logger.debug(f"\nx:\n{x.to(torch.float32)}")
+        loss_sm = cross_entropy(x, targets.to(torch.int32), ignore_index)
+        logger.debug(f"\nloss_sm:\n{loss_sm.to(torch.float32)}")
+        logger.debug(f"\nx:\n{x.to(torch.float32)}")
+        loss_sm.backward()
+
+        torch.manual_seed(0)
+        x1 = torch.randn(2048,32000).to(torch.float32).to("cuda").requires_grad_(True)
+        torch.Tensor.retain_grad(x1)
+        loss = F.cross_entropy(x1, targets, ignore_index=ignore_index)
+        logger.debug(f"\nloss:\n{loss.to(torch.float32)}")
+        loss.backward()
+
+        logger.debug(f"\ndx:\n{dx.data.to(torch.float32)}")
+        logger.debug(f"\nx1.grad:\n{x1.grad}")
+
+        assert torch.allclose(loss_sm, loss, atol=1e-02)
+        assert torch.allclose(dx.data.to(torch.float32), x1.grad, atol=1e-02)
+
 
 if __name__ == '__main__':
     unittest.main()

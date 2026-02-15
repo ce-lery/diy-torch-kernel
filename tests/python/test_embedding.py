@@ -109,37 +109,41 @@ class TestEmbedding(unittest.TestCase):
                               atol=1e-03)
 
     def test_backward2(self):
-        torch.manual_seed(0)
-        input = torch.randint(0,32000,(2,256)).to(torch.int32).to("cuda")
-        # input = torch.Tensor([[[0],[1]],[[1],[2]]]).to(torch.int32).to("cuda")
+        for i in range(1):
+            logger.debug(f"iter:{i}")
+            torch.manual_seed(i)
+            input = torch.randint(0,32000,(8,256)).to(torch.int32).to("cuda")
+            # input = torch.Tensor([[[0],[1]],[[1],[2]]]).to(torch.int32).to("cuda")
+            logger.debug(f"\ninput:\n{input}")
+            
+            torch.manual_seed(i)
+            target_sm = torch.randn((8,256,512)).to(torch.float32).to("cuda")
+            logger.debug(f"\ntarget_sm:\n{target_sm}")
+            model_sm = Embedding(32000,512,padding_idx=0).to("cuda")
+            out_sm = model_sm(input)
+            logger.debug(f"out_sm ({out_sm.shape}):\n{out_sm}")
+            #criterion = MseLoss()
+            #loss = criterion(out_sm, target_sm)
+            loss = torch.sum(out_sm)
+            loss.backward()
+            logger.debug(f"\nmodel_sm.weight.data({model_sm.weight.data.shape})\n{model_sm.weight.data}")
+            logger.info(f"\nmodel_sm.weight.grad({model_sm.weight.grad.shape})\n{model_sm.weight.grad}")
 
-        torch.manual_seed(0)
-        target_sm = torch.randn((2,256,512)).to(torch.float32).to("cuda")
-        logger.debug(f"\ntarget_sm:\n{target_sm}")
-        model_sm = Embedding(32000,512,padding_idx=0).to("cuda")
-        out_sm = model_sm(input)
-        logger.debug(f"out_sm ({out_sm.shape}):\n{out_sm}")
-        criterion = MseLoss()
-        loss = criterion(out_sm, target_sm)
-        loss.backward()
-        logger.debug(f"\nmodel_sm.weight.data\n{model_sm.weight.data}")
-        logger.info(f"\nmodel_sm.weight.grad\n{model_sm.weight.grad}")
+            torch.manual_seed(i)
+            target = torch.randn((8,256,512)).to("cuda")
+            logger.debug(f"\ntarget:\n{target}")
+            model = nn.Embedding(32000,512, padding_idx=0).to("cuda")
+            out = model(input)
+            logger.debug(f"out ({out.shape}):\n{out}")
+            #criterion = nn.MSELoss()
+            loss = torch.sum(out)
+            loss.backward()
+            logger.debug(f"\nmodel.weight.data({model.weight.data.shape})\n{model.weight.data}")
+            logger.info(f"\nmodel.weight.grad({model.weight.grad.shape})\n{model.weight.grad}")
 
-        torch.manual_seed(0)
-        target = torch.randn((2,256,512)).to("cuda")
-        logger.debug(f"\ntarget:\n{target}")
-        model = nn.Embedding(32000,512, padding_idx=0).to("cuda")
-        out = model(input)
-        logger.debug(f"out ({out.shape}):\n{out}")
-        criterion = nn.MSELoss()
-        loss = criterion(out, target)
-        loss.backward()
-        logger.debug(f"\nmodel.weight.data\n{model.weight.data}")
-        logger.info(f"\nmodel.weight.grad\n{model.weight.grad}")
-
-        assert torch.allclose(model.weight.grad.to(torch.float32), 
-                              model_sm.weight.grad, 
-                              atol=1e-03)
+            assert torch.allclose(model.weight.grad, 
+                                model_sm.weight.grad, 
+                                atol=1e-08)
 
     def tearDown(self) -> None:
         return super().tearDown()
