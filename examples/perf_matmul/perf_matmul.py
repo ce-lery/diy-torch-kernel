@@ -42,19 +42,19 @@ def benchmark_matmul(condition:str=None):
         print(f"a.T ({a.T.shape}):\n",a.T)
         print(f"b ({b.shape}):\n",b)
 
-        out = matmul_forward(a.T,b,False,False,True,False)
+        out = matmul_forward(a.T,b,None,False,False,True,False)
         print(f"out ({out.shape}):\n",out)
 
-        out2 = matmul_forward(a,b.T,False,False,False,True)
+        out2 = matmul_forward(a,b.T,None,False,False,False,True)
         print(f"out2 ({out2.shape}):\n",out2)
 
         out3 = torch.matmul(a,b)
         print(f"out3 ({out3.shape}):\n",out3)
 
-        out4 = matmul_forward(a.T,b.T,False,False,True,True)
+        out4 = matmul_forward(a.T,b.T,None,False,False,True,True)
         print(f"out4 ({out4.shape}):\n",out4)
 
-        out5 = matmul_forward(a,b,False,False,False,False)
+        out5 = matmul_forward(a,b,None,False,False,False,False)
         print(f"out5 ({out5.shape}):\n",out5)
 
         print(torch.allclose(out,out2,atol=1e-03))
@@ -62,6 +62,10 @@ def benchmark_matmul(condition:str=None):
         print(torch.allclose(out2,out3,atol=1e-03))
         print(torch.allclose(out3,out4,atol=1e-03))
         print(torch.allclose(out3,out5,atol=1e-03))
+
+        bias = torch.ones((2048,)).to(torch.float32).to("cuda")
+        out6 = matmul_forward(a.T,b,bias,False,False,True,False)
+        print(f"out6 ({out6.shape}):\n",out6)
 
 
     elif condition == "matmul_torch":
