@@ -143,6 +143,11 @@ __global__ void Reduction3Kernel(float* a, float* gpu_sum, int numElements)
     int laneID = threadIdx.x % 32;
     int warpID = threadIdx.x / 32;
 
+    // initialization by 0 clear
+    if (warpID == 0) smem[laneID] = 0;
+    // sync all threads in one blocks
+    __syncthreads();
+
     // all lane0 of each warp copies local_sum to smem
     // In this case, thread size per block is less than 1024(32*32).
     // Because warp size is 32, and each warp's lane 0 write difference area of smem.
@@ -153,8 +158,7 @@ __global__ void Reduction3Kernel(float* a, float* gpu_sum, int numElements)
 
     // shufl down each block
     // Currently, the warp sum of each block is in smem. So, add these to gpu_sum.
-    int warpsPerBlock = blockDim.x / 32;
-    if (threadIdx.x < warpsPerBlock) {
+    if (warpID == 0) {
         local_sum = smem[threadIdx.x];
         local_sum += __shfl_down_sync(0xffffffff, local_sum, 16);
         local_sum += __shfl_down_sync(0xffffffff, local_sum, 8);
