@@ -56,3 +56,5 @@ DytBackward(
 
 torch::Tensor SoftmaxForward(torch::Tensor &x);
 torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_dout);
+torch::Tensor SoftmaxScaledMaskedForward(torch::Tensor &x, const std::optional<torch::Tensor>& mask_opt, float divisor);
+torch::Tensor SoftmaxScaledMaskedBackward(const torch::Tensor &_out, const torch::Tensor &_dout, const std::optional<torch::Tensor>& mask_opt, float divisor);

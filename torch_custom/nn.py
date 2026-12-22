@@ -271,7 +271,7 @@ class _ScaledDotProductAttention(torch.autograd.Function):
                           ctx.query.data,
                           ctx.key.data,
                           ctx.value.data,
-                          ctx.mask.data)
+                          ctx.mask.data if ctx.mask is not None else None)
 
         if ctx.debug:
             ctx.dq.data = dq.to(torch.float32)

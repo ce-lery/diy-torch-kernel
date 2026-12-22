@@ -477,5 +477,42 @@ class TestCrossEntropy(unittest.TestCase):
         assert torch.allclose(dx.data.to(torch.float32), x1.grad, atol=1e-02)
 
 
+class TestSdpaLarge(unittest.TestCase):
+    """fused softmax (scale, mask, softmax) in sdpa with rows longer than a warp (32 columns)."""
+
+    def run_sdpa(self, B, H, T, D, use_mask):
+        torch.manual_seed(0)
+        q = torch.randn(B, H, T, D, device="cuda")
+        k = torch.randn(B, H, T, D, device="cuda")
+        v = torch.randn(B, H, T, D, device="cuda")
+        dout = torch.randn(B, H, T, D, device="cuda")
+        mask = torch.tril(torch.ones(T, T, device="cuda")).expand(B, H, T, T).contiguous() if use_mask else None
+
+        sdpa_sm = ScaledDotProductAttention(debug=True)
+        q_sm, k_sm, v_sm = [t.clone().requires_grad_(True) for t in (q, k, v)]
+        out_sm = sdpa_sm(q_sm, k_sm, v_sm, mask)
+        out_sm.backward(dout)
+
+        q_ref, k_ref, v_ref = [t.clone().double().requires_grad_(True) for t in (q, k, v)]
+        out_ref, w_ref = scaled_dot_product_attention(q_ref, k_ref, v_ref, mask)
+        out_ref.backward(dout.double())
+
+        def rel(a, b):
+            return ((a.double() - b).norm() / b.norm()).item()
+        self.assertLess(rel(out_sm, out_ref), 1e-4)
+        self.assertLess(rel(sdpa_sm.dq.data, q_ref.grad), 1e-4)
+        self.assertLess(rel(sdpa_sm.dk.data, k_ref.grad), 1e-4)
+        self.assertLess(rel(sdpa_sm.dv.data, v_ref.grad), 1e-4)
+
+    def test_with_mask(self):
+        self.run_sdpa(2, 8, 256, 64, True)
+
+    def test_odd_length_with_mask(self):
+        self.run_sdpa(1, 3, 77, 16, True)
+
+    def test_without_mask(self):
+        self.run_sdpa(2, 4, 100, 32, False)
+
+
 if __name__ == '__main__':
     unittest.main()

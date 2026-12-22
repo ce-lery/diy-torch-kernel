@@ -25,7 +25,7 @@ class GPT2Config(GPTConfig):
                  vocab_size=50257, 
                  max_len=1024, 
                  attn_pdrop=0.1,
-                 embd_pdrop=0.1,
+                 embed_pdrop=0.1,
                  resid_pdrop=0.1,
                  seed = 0,
                  num_blocks=12,
@@ -36,7 +36,7 @@ class GPT2Config(GPTConfig):
         self.num_blocks = num_blocks # GPTDecoder block number（stack number of Decoder layer）
         self.hidden_size = hidden_size # input size of hidden layer（hidden_size）
         self.attn_pdrop = attn_pdrop
-        self.embd_pdrop = embd_pdrop
+        self.embed_pdrop = embed_pdrop
         self.resid_pdrop = resid_pdrop # dropout ration in Transformer Decoder block
         self.vocab_size = vocab_size
 
@@ -51,7 +51,7 @@ class Embeddings(nn.Module):
         super().__init__()
         self.token_embeddings = Embedding(config.vocab_size, config.hidden_size, padding_idx=0)
         self.position_embeddings = Embedding(config.max_len, config.hidden_size)
-        self.dropout = Dropout(config.embd_pdrop, config.seed)
+        self.dropout = Dropout(config.embed_pdrop, config.seed)
 
     def forward(self,input_ids):
         seq_length = input_ids.size(1)
@@ -61,7 +61,7 @@ class Embeddings(nn.Module):
         token_embeddings = self.token_embeddings(input_ids) 
 
         position_embeddings = self.position_embeddings(position_ids)
-        
+
         position_embeddings = position_embeddings.view(1, 1,-1)
         position_embeddings = batch_expand(position_embeddings,token_embeddings.size(0))
         position_embeddings = position_embeddings.view(token_embeddings.size(0),token_embeddings.size(1),-1)

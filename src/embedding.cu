@@ -14,12 +14,13 @@ __global__ void EmbeddingForwardKernel(
     int indecies_numel
 )
 {
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    // each thread copies one element (token i, column k), so that memory access is coalesced
+    long long int idx = (long long int)blockDim.x * blockIdx.x + threadIdx.x;
 
-    if(i < indecies_numel){
-        for(int k=0;k<weight_columns;k++){
-            out[i*weight_columns+k] = weight[indices[i]*weight_columns+k];
-        }
+    if(idx < (long long int)indecies_numel*weight_columns){
+        int i = idx / weight_columns;
+        int k = idx % weight_columns;
+        out[idx] = weight[(long long int)indices[i]*weight_columns+k];
     }
 }
 
@@ -46,14 +47,15 @@ torch::Tensor EmbeddingForward(const torch::Tensor &_weight, const torch::Tensor
     torch::Tensor indices = _indices.contiguous().to(torch::kInt32);
 
     auto options = torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA, 0);
-    torch::Tensor out = torch::zeros({numElements/n,n,m}, options);
+    // all elements are overwritten by the kernel, so zero initialization is unnecessary
+    torch::Tensor out = torch::empty({numElements/n,n,m}, options);
 
     float* weight_ptr = weight.data_ptr<float>();
     int32_t* indices_ptr = indices.data_ptr<int32_t>();
     float* out_ptr = out.data_ptr<float>();
 
     int threadsPerBlock = 256;
-    int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = (numElements*m + threadsPerBlock - 1) / threadsPerBlock;
     EmbeddingForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
         weight_ptr,
         indices_ptr,
@@ -89,13 +91,15 @@ __global__ void EmbeddingBackwardKernel(
     int indecies_numel
 )
 {
-    // i = glad_columns
-    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    // each thread deals with one element of grad (token j, column i).
+    // Tokens that have the same index are accumulated by atomicAdd.
+    long long int idx = (long long int)blockDim.x * blockIdx.x + threadIdx.x;
 
-    if(i < grad_columns){
-        // i deals with each column of out
-        for(int j=0;j<indecies_numel;j++){
-            out[indices[j]*grad_columns+i] += (indices[j]!=padding_idx)? grad[j*grad_columns+i] : (0.0f);
+    if(idx < (long long int)indecies_numel*grad_columns){
+        int j = idx / grad_columns;
+        int i = idx % grad_columns;
+        if(indices[j]!=padding_idx){
+            atomicAdd(&out[(long long int)indices[j]*grad_columns+i], grad[idx]);
         }
     }
 
@@ -147,7 +151,7 @@ EmbeddingBackward(
 
     // Launch CUDA Kernel
     int threadsPerBlock = 256;
-    int blocksPerGrid = (m + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = (numElements*m + threadsPerBlock - 1) / threadsPerBlock;
     EmbeddingBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
         grad_ptr,
         indices_ptr,

@@ -4,7 +4,7 @@ import torch.nn.functional as F
 import logging
 import random
 import torch.nn as nn
-from torch_custom.tensor import spy 
+# from torch_custom.tensor import spy 
 
 class GPTConfig:
     def __init__(self,**kwargs):
@@ -44,9 +44,10 @@ class GPT2ConfigAnswer(GPTConfig):
 class DyT(nn.Module):
     def __init__(self, num_features, alpha_init_value=0.5):
         super().__init__()
-        self.alpha = nn.Parameter(torch.ones(1) * alpha_init_value).to(torch.float32).to("cuda")
-        self.weight = nn.Parameter(torch.ones(num_features)).to(torch.float32).to("cuda")
-        self.bias = nn.Parameter(torch.zeros(num_features)).to(torch.float32).to("cuda")
+        # .to() is applied before nn.Parameter, so that they are leaf parameters on GPU (registered in model.parameters())
+        self.alpha = nn.Parameter((torch.ones(1) * alpha_init_value).to(torch.float32).to("cuda"))
+        self.weight = nn.Parameter(torch.ones(num_features).to(torch.float32).to("cuda"))
+        self.bias = nn.Parameter(torch.zeros(num_features).to(torch.float32).to("cuda"))
 
         # self.alpha = self.alpha
         # self.weight = self.weight.to(torch.float32).to("cuda")

@@ -55,14 +55,19 @@ __global__ void SumColumnwiseKernel(
     int numColumns
 )
 {
-    int col = blockDim.x * blockIdx.x + threadIdx.x;
+    // Each thread sums up 32 rows of a column, and adds the partial sum to out by atomicAdd.
+    // Adjacent threads deal with adjacent columns, so the memory access is coalesced.
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    int col = idx % numColumns;
+    int rowStart = (idx / numColumns) * 32;
 
-    if (col < numColumns) {
+    if (rowStart < numRows) {
+        int rowEnd = min(rowStart + 32, numRows);
         float sum = 0.0f;
-        for (int row=0;row<numRows;++row){
-            sum += a[row*numColumns+col];
+        for (int row=rowStart;row<rowEnd;++row){
+            sum += a[(long long int)row*numColumns+col];
         }
-        out[col]=sum;
+        atomicAdd(&out[col], sum);
     }
 }
 
@@ -80,8 +85,10 @@ torch::Tensor SumColumnwise(const torch::Tensor &_A)
     torch::Tensor output = torch::zeros({n}, options);
     float* out_ptr = (float*)output.data_ptr();
 
+    // one thread per (column, 32 rows), to use many SMs
+    int numThreads = n * ((m + 31) / 32);
     int threadsPerBlock = 256;
-    int blocksPerGrid = (n + threadsPerBlock - 1) / threadsPerBlock;
+    int blocksPerGrid = (numThreads + threadsPerBlock - 1) / threadsPerBlock;
     SumColumnwiseKernel<<<blocksPerGrid, threadsPerBlock>>>(A_ptr,out_ptr,m,n);
 
     return output;

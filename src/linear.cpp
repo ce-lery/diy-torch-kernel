@@ -61,9 +61,8 @@ LinearBackward(
     }
     if (output_mask[1]) {
         //dweight([out_feature, infeatures]) = dout.T([out_features, N]) @ x([N, infeatures])
-        dweight = Matmul(dout, x, std::nullopt, false, false,true,false);
-        // sum weight about batch size
-        dweight = SumBatchwise(dweight);
+        // flatten batch dims to 2D, so that the sum about batch size is done in one GEMM (SumBatchwise is not needed)
+        dweight = Matmul(dout.reshape({-1, dout.size(-1)}), x.reshape({-1, x.size(-1)}), std::nullopt, false, false,true,false);
     }
     if (output_mask[2]) {
         // dbias = reshaped_grad.sum(0);

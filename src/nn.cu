@@ -311,7 +311,7 @@ torch::Tensor CrossEntropyLossForward(
     int threadsPerBlock = 256;
     int blocksPerGrid = 4096;
     //int blocksPerGrid = (input.numel() + threadsPerBlock - 1) / threadsPerBlock;
-    CrossEntropyLossForwardKernel<<<blocksPerGrid,threadsPerBlock>>>(
+    CrossEntropyLossForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
                                                                     input_ptr,
                                                                     target_ptr,
                                                                     loss_ptr,
@@ -455,7 +455,8 @@ torch::Tensor CrossEntropyLossBackward(
 
     torch::Dtype dtype = torch::kFloat32;
     auto options = torch::TensorOptions().dtype(dtype).device(torch::kCUDA, 0);
-    torch::Tensor grad_input = torch::zeros_like(input, options);
+    // all elements are overwritten by the kernel, so zero initialization is unnecessary
+    torch::Tensor grad_input = torch::empty_like(input, options);
 
     float* grad_input_ptr = (float*)grad_input.data_ptr();
 
@@ -472,7 +473,7 @@ torch::Tensor CrossEntropyLossBackward(
     // std::cout << "cross_entropy target:" << std::endl << target << std::endl;
 
     // printf("numColumns:%d\n",n);
-    CrossEntropyLossBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>(
+    CrossEntropyLossBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
         input_ptr,
         target_ptr,
         grad_input_ptr,
@@ -985,7 +986,7 @@ torch::Tensor SoftmaxForward(torch::Tensor &x)
     int threadsPerBlock = 256;
     int blocksPerGrid = 4096;
     // int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
-    SoftmaxForwardKernel<<<blocksPerGrid,threadsPerBlock>>>(x_ptr,n,numElements);
+    SoftmaxForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(x_ptr,n,numElements);
 
     return x;
 }
@@ -1037,11 +1038,168 @@ torch::Tensor SoftmaxBackward(const torch::Tensor &_out, const torch::Tensor &_d
     int threadsPerBlock = 256;
     int blocksPerGrid = (numElements + threadsPerBlock - 1) / threadsPerBlock;
     // std::cout << "out" << out << std::endl;
-    SoftmaxBackwardKernel<<<blocksPerGrid,threadsPerBlock>>>((float*)dx.data_ptr(),
+    SoftmaxBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>((float*)dx.data_ptr(),
                                                              (float*)out.data_ptr(),
                                                              (float*)dout.data_ptr(),
                                                              out.size(-1),
                                                              numElements);
+
+    return dx;
+}
+
+
+/**
+ * @brief Fused kernel of "x/divisor -> masked_fill(mask==0, -inf) -> softmax" (in-place)
+ * @details One warp deals with one row. max and sum of the row are reduced by __shfl_xor_sync,
+ *          so that all lanes of the warp get the reduced value.
+ * @param mask: 2D tensor (numRows, numColumns) or nullptr. It is broadcasted to all batches.
+**/
+__global__ void SoftmaxScaledMaskedForwardKernel(
+    float *x,
+    const float *mask,
+    float divisor,
+    int numRows,
+    int numColumns,
+    int totalRows
+)
+{
+    int row = (blockDim.x * blockIdx.x + threadIdx.x) / 32;
+    int laneId = threadIdx.x % 32;
+    if(row >= totalRows) return;
+
+    float *x_row = x + (long long int)row * numColumns;
+    const float *mask_row = (mask == nullptr) ? nullptr : mask + (long long int)(row % numRows) * numColumns;
+
+    float max_val = -INFINITY;
+    for(int col=laneId;col<numColumns;col+=32){
+        float val = x_row[col] / divisor;
+        if(mask_row != nullptr && mask_row[col] == 0.0f) val = -INFINITY;
+        x_row[col] = val;
+        max_val = fmaxf(max_val, val);
+    }
+    #pragma unroll
+    for(int i=16;i>0;i/=2){
+        max_val = fmaxf(max_val, __shfl_xor_sync(0xffffffff, max_val, i));
+    }
+
+    float sum = 0.0f;
+    for(int col=laneId;col<numColumns;col+=32){
+        float val = expf(x_row[col] - max_val);
+        x_row[col] = val;
+        sum += val;
+    }
+    #pragma unroll
+    for(int i=16;i>0;i/=2){
+        sum += __shfl_xor_sync(0xffffffff, sum, i);
+    }
+
+    for(int col=laneId;col<numColumns;col+=32){
+        x_row[col] /= (sum + 1.0e-8f);
+    }
+}
+
+
+torch::Tensor SoftmaxScaledMaskedForward(
+    torch::Tensor &x,
+    const std::optional<torch::Tensor>& mask_opt,
+    float divisor
+)
+{
+    //Check argument's tensors are on cuda.
+    check_tensor_on_cuda(x, "x", __func__);
+
+    x = x.contiguous();
+    torch::Tensor mask;
+    if(mask_opt.has_value()) mask = mask_opt->contiguous();
+
+    int m = x.size(-2);
+    int n = x.size(-1);
+    int totalRows = x.numel() / n;
+
+    // one warp per row
+    int threadsPerBlock = 256;
+    int blocksPerGrid = (totalRows + threadsPerBlock/32 - 1) / (threadsPerBlock/32);
+    SoftmaxScaledMaskedForwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
+        (float*)x.data_ptr(),
+        mask.defined() ? (const float*)mask.data_ptr() : nullptr,
+        divisor, m, n, totalRows
+    );
+
+    return x;
+}
+
+
+/**
+ * @brief Fused kernel of "softmax backward -> masked_fill(mask==0, 0) -> /divisor"
+ * @details dx = (out*dout - out*sum(out*dout)) / divisor. One warp deals with one row.
+**/
+__global__ void SoftmaxScaledMaskedBackwardKernel(
+    float *dx,
+    const float *out,
+    const float *dout,
+    const float *mask,
+    float divisor,
+    int numRows,
+    int numColumns,
+    int totalRows
+)
+{
+    int row = (blockDim.x * blockIdx.x + threadIdx.x) / 32;
+    int laneId = threadIdx.x % 32;
+    if(row >= totalRows) return;
+
+    long long int offset = (long long int)row * numColumns;
+    const float *mask_row = (mask == nullptr) ? nullptr : mask + (long long int)(row % numRows) * numColumns;
+
+    float sum = 0.0f;
+    for(int col=laneId;col<numColumns;col+=32){
+        sum += out[offset+col] * dout[offset+col];
+    }
+    #pragma unroll
+    for(int i=16;i>0;i/=2){
+        sum += __shfl_xor_sync(0xffffffff, sum, i);
+    }
+
+    for(int col=laneId;col<numColumns;col+=32){
+        float o = out[offset+col];
+        float val = (o * dout[offset+col] - o * sum) / divisor;
+        if(mask_row != nullptr && mask_row[col] == 0.0f) val = 0.0f;
+        dx[offset+col] = val;
+    }
+}
+
+
+torch::Tensor SoftmaxScaledMaskedBackward(
+    const torch::Tensor &_out,
+    const torch::Tensor &_dout,
+    const std::optional<torch::Tensor>& mask_opt,
+    float divisor
+)
+{
+    //Check argument's tensors are on cuda.
+    check_tensor_on_cuda(_out, "out", __func__);
+    check_tensor_on_cuda(_dout, "dout", __func__);
+
+    torch::Tensor out = _out.contiguous();
+    torch::Tensor dout = _dout.contiguous();
+    torch::Tensor mask;
+    if(mask_opt.has_value()) mask = mask_opt->contiguous();
+    torch::Tensor dx = torch::empty_like(out);
+
+    int m = out.size(-2);
+    int n = out.size(-1);
+    int totalRows = out.numel() / n;
+
+    // one warp per row
+    int threadsPerBlock = 256;
+    int blocksPerGrid = (totalRows + threadsPerBlock/32 - 1) / (threadsPerBlock/32);
+    SoftmaxScaledMaskedBackwardKernel<<<blocksPerGrid, threadsPerBlock>>>(
+        (float*)dx.data_ptr(),
+        (const float*)out.data_ptr(),
+        (const float*)dout.data_ptr(),
+        mask.defined() ? (const float*)mask.data_ptr() : nullptr,
+        divisor, m, n, totalRows
+    );
 
     return dx;
 }

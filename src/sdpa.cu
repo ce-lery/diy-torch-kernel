@@ -120,16 +120,8 @@ SdpaForward(
     // s = q@k.transpose(-1,-2);
     torch::Tensor w = Matmul(q,k,std::nullopt,false,false,false,true);
 
-    w = DivideSqrtKSize(w, k.size(-1));
-
-    if(mask->defined()){
-        torch::Tensor mask_cast = *mask;
-        mask_cast = mask_cast.contiguous();
-
-        w = MaskedFill(w, mask_cast,-1*INFINITY);
-    }
-
-    w = SoftmaxForward(w);
+    // w = softmax(masked_fill(w/sqrt(k_size), mask==0, -inf)) in one fused kernel
+    w = SoftmaxScaledMaskedForward(w, mask_opt, sqrtf(k.size(-1)));
     torch::Tensor out = Matmul(w,v,std::nullopt,false,false,false,false);
 
     return std::tuple<torch::Tensor, torch::Tensor>{out,w};
@@ -163,16 +155,10 @@ SdpaBackward(
     //dw = dout@v.transpose(-2,-1)
     torch::Tensor dw = Matmul(dout,v,std::nullopt,false,false,false,true);
     //ds = softmax_backward_4d(w,dw)
-    torch::Tensor ds = SoftmaxBackward(w,dw);
-
     //ds = masked_fill_backward(ds,mask)
-    if(mask->defined()){
-        torch::Tensor mask_cast = *mask;
-        ds = MaskedFill(ds,mask_cast,0);
-    }
-
     //ds = ds/((k.size(-1)**0.5))
-    ds = DivideSqrtKSize(ds, k.size(-1));
+    // (softmax backward, masked_fill backward and division are done in one fused kernel)
+    torch::Tensor ds = SoftmaxScaledMaskedBackward(w, dw, mask_opt, sqrtf(k.size(-1)));
     
     //dq = ds@k
     torch::Tensor dq = Matmul(ds,k,std::nullopt,false,false,false,false);

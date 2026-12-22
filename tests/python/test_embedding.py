@@ -148,5 +148,26 @@ class TestEmbedding(unittest.TestCase):
     def tearDown(self) -> None:
         return super().tearDown()
 
+class TestEmbeddingLarge(unittest.TestCase):
+    """many repeated indices are accumulated by atomicAdd in backward."""
+
+    def test_forward_backward(self):
+        torch_fix_seed(42)
+        weight = torch.randn(1000, 512)
+        input = torch.randint(0, 1000, (8, 256), dtype=torch.int32, device="cuda")
+        target = torch.randn(8, 256, 512, device="cuda")
+
+        model_sm = Embedding(1000, 512, padding_idx=0, _weight=weight.clone()).to("cuda")
+        out_sm = model_sm(input)
+        MseLoss()(out_sm, target).backward()
+
+        model = nn.Embedding(1000, 512, padding_idx=0, _weight=weight.clone()).to("cuda")
+        out = model(input)
+        nn.MSELoss()(out, target).backward()
+
+        assert torch.equal(out_sm, out)
+        assert torch.allclose(model_sm.weight.grad, model.weight.grad, rtol=1e-4, atol=1e-8)
+
+
 if __name__ == '__main__':
     unittest.main()

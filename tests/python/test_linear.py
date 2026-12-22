@@ -229,3 +229,41 @@ class TestLinear(unittest.TestCase):
             #assert torch.allclose(model.bias.grad.to(torch.float32), 
             #                    model_sm.bias.grad, 
             #                    atol=1e-02)
+
+
+def relative_error(actual, expected):
+    """relative L2 error. fp32 results of different summation orders are compared with this."""
+    return ((actual.double() - expected.double()).norm() / expected.double().norm()).item()
+
+
+class TestLinearLarge(unittest.TestCase):
+    """backward with the size of GPT2 in perf_speedup. dweight is computed by one GEMM about all tokens."""
+
+    def run_backward(self, in_features, out_features, bias):
+        torch_fix_seed(42)
+        x = torch.randn(8, 256, in_features, device="cuda")
+        target = torch.randn(8, 256, out_features, device="cuda")
+
+        torch_fix_seed(42)
+        model_sm = Linear(in_features, out_features, bias=bias).to("cuda")
+        x_sm = x.clone().requires_grad_(True)
+        MseLoss()(model_sm(x_sm), target).backward()
+
+        torch_fix_seed(42)
+        model = nn.Linear(in_features, out_features, bias=bias).to("cuda")
+        x_ref = x.clone().requires_grad_(True)
+        nn.MSELoss()(model(x_ref), target).backward()
+
+        self.assertLess(relative_error(model_sm.weight.grad, model.weight.grad), 1e-4)
+        self.assertLess(relative_error(x_sm.grad, x_ref.grad), 1e-4)
+        if bias:
+            self.assertLess(relative_error(model_sm.bias.grad, model.bias.grad), 1e-4)
+
+    def test_backward_c_attn(self):
+        self.run_backward(512, 1536, True)
+
+    def test_backward_c_proj(self):
+        self.run_backward(2048, 512, True)
+
+    def test_backward_without_bias(self):
+        self.run_backward(512, 1000, False)
