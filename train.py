@@ -9,7 +9,7 @@ import sentencepiece as spm
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 
-from llm_fp8.gpt2_bf16 import GPT2ConfigAnswer, GPT2Answer
+from tests.python.gpt2_fp32 import GPT2ConfigAnswer, GPT2Answer
 from tqdm import tqdm
 
 # https://github.com/rasbt/LLMs-from-scratch/blob/main/ch02/01_main-chapter-code/ch02.ipynb
@@ -39,29 +39,37 @@ class GPTDatasetV1(Dataset):
         else:
             print(f"Tokenizing in chunks and caching to {self.cache_file}")
             
-            # tokenizer every chank
-            all_token_ids = []
-            text_length = len(txt)
-
-            for i in tqdm(range(0, text_length, encode_chunk_size), 
-                         desc="Tokenizing", unit="chunk"):
-                chunk_text = txt[i:i + encode_chunk_size]
-                chunk_tokens = tokenizer.encode(chunk_text)
-                all_token_ids.extend(chunk_tokens)
-                
-                # release memory
-                del chunk_tokens
+            # EOS, BOSのIDを取得
+            eos_id = tokenizer.eos_id()
+            bos_id = tokenizer.bos_id()
+            print(f"Using EOS ID: {eos_id}, BOS ID: {bos_id}")
             
-            # save by numpy format
+            # テキストを行に分割
+            lines = txt.split('\n')
+            print(f"Processing {len(lines)} lines")
+            
+            # 各行をトークン化してEOS+BOSで結合
+            all_token_ids = []
+            for line in tqdm(lines, desc="Tokenizing lines", unit="line"):
+                if line.strip():  # 空行をスキップ
+                    # 行をトークン化
+                    line_tokens = tokenizer.encode(line)
+                    # BOS + トークン + EOSを追加
+                    all_token_ids.extend([bos_id] + line_tokens + [eos_id])
+                    
+                    # メモリ解放
+                    del line_tokens
+            
+            # NumPy形式で保存
             token_array = np.array(all_token_ids, dtype=np.int32)
             np.save(self.cache_file, token_array)
             print(f"Cached {len(token_array)} tokens")
             
-            # release memory
+            # メモリ解放
             del all_token_ids
             del token_array
             
-            # reopen by memory-mapped mode
+            # メモリマップモードで再オープン
             self.token_ids = np.load(self.cache_file, mmap_mode='r')
             total_tokens = len(self.token_ids)
         
@@ -69,10 +77,10 @@ class GPTDatasetV1(Dataset):
             "Number of tokenized inputs must at least be equal to max_length+1"
         
         self.start_indices = list(range(0, total_tokens - max_length, stride))
-
+    
     def __len__(self):
         return len(self.start_indices)
-
+    
     def __getitem__(self, idx):
         start_idx = self.start_indices[idx]
         
@@ -82,7 +90,6 @@ class GPTDatasetV1(Dataset):
         return torch.tensor(input_chunk.copy(), dtype=torch.long), \
                torch.tensor(target_chunk.copy(), dtype=torch.long)
 
-
 def create_dataloader_v1(txt, batch_size=4, max_length=256, 
                          stride=128, shuffle=True, drop_last=True,
                          num_workers=0):
@@ -90,7 +97,7 @@ def create_dataloader_v1(txt, batch_size=4, max_length=256,
     # Initialize the tokenizer
     # tokenizer = tiktoken.get_encoding("gpt2")
     tokenizer = spm.SentencePieceProcessor()
-    tokenizer.Load("./examples/pretrain_gpt2_ja/results/tokenizer/spm.model")
+    tokenizer.Load("./examples/pretrain/results/tokenizer/spm.model")
 
     # Create dataset
     dataset = GPTDatasetV1(txt, tokenizer, max_length, stride)
@@ -162,7 +169,7 @@ def plot_losses(epochs_seen, tokens_seen, train_losses, val_losses):
     ax2.set_xlabel("Tokens seen")
 
     fig.tight_layout()  # Adjust layout to make room
-    plt.savefig("loss-plot.pdf")
+    plt.savefig("./results/train_pytorch/loss-plot.pdf")
     plt.show()
 
 
@@ -222,10 +229,10 @@ def train_model_simple(model, train_loader, val_loader, optimizer, device, num_e
                 print(f"Ep {epoch+1} (Step {global_step:06d}): "
                       f"Train loss {train_loss:.3f}, Val loss {val_loss:.3f}")
 
-        # Print a sample text after each epoch
-        generate_and_print_sample(
-            model, tokenizer, device, start_context
-        )
+                # Print a sample text after each epoch
+                generate_and_print_sample(
+                    model, tokenizer, device, start_context
+                )
 
     return train_losses, val_losses, track_tokens_seen
 
@@ -281,9 +288,11 @@ def generate_text_simple(model, idx, max_new_tokens, context_size):
 
 def train():
 
+    os.makedirs("./results/train_pytorch",exist_ok=True)
+
     # file_path = "the-verdict.txt"
     # url = "https://raw.githubusercontent.com/rasbt/LLMs-from-scratch/main/ch02/01_main-chapter-code/the-verdict.txt"
-    file_path = "./examples/pretrain_gpt2_ja/results/tokenizer/tokenizer_corpus.txt"
+    file_path = "./examples/pretrain/results/tokenizer/tokenizer_corpus.txt"
     url=""
 
     if not os.path.exists(file_path):
@@ -302,7 +311,7 @@ def train():
     print(text_data[-99:])
 
     tokenizer = spm.SentencePieceProcessor()
-    tokenizer.Load("./examples/pretrain_gpt2_ja/results/tokenizer/spm.model")
+    tokenizer.Load("./examples/pretrain/results/tokenizer/spm.model")
     # tokenizer = tiktoken.get_encoding("gpt2")
     total_characters = len(text_data)
     # total_tokens = len(tokenizer.encode(text_data))
@@ -312,8 +321,8 @@ def train():
     # print("Tokens:", total_tokens)
 
     # TODO: text_dataの\nを<eos><bos>に変更、なおかつtext_dataの先頭に<bos>を追加
-    text_data = text_data.replace('\n', "</s><s>")
-    text_data = "<s>" + text_data
+    #text_data = text_data.replace('\n', "</s><s>")
+    #text_data = "<s>" + text_data
     # Train/validation ratio
     train_ratio = 0.99
     split_idx = int(train_ratio * len(text_data))
@@ -404,7 +413,7 @@ def train():
     num_epochs = 1
     train_losses, val_losses, tokens_seen = train_model_simple(
         model, train_loader, val_loader, optimizer, device,
-        num_epochs=num_epochs, eval_freq=500, eval_iter=5,
+        num_epochs=num_epochs, eval_freq=1000, eval_iter=5,
         start_context="<s>日本の首都は、", tokenizer=tokenizer
     )
 
@@ -419,7 +428,8 @@ def train():
     plot_losses(epochs_tensor, tokens_seen, train_losses, val_losses)
     # TODO: implement saving model
     # TODO: save every saving steps
-    torch.save(model.state_dict(), 'model.pt')
+    torch.save(model.state_dict(), './results/train_pytorch/model.pt')
+    torch.save(model,'./results/train_pytorch/model_full.pt')
 
     #model = GPT2()
     #model.load_state_dict(torch.load('model.pt'))
