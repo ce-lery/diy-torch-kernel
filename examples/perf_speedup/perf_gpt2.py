@@ -9,21 +9,9 @@ import torch.nn as nn
 import sys 
 import os
 import sys
-sys.path.append("../../")
-# sys.path.append('python/')
-sys.path.append("../../src/build")
-from torch_custom.nn import Dropout, Dyt 
-from torch_custom.math import Sum
-from torch_custom.gpt import FeedForward, AttentionHead, MultiheadAttention ,Block, Embeddings,GPT2Config,GPT2
-from tests.python.util import (FeedForwardAnswer,ATConfig,
-                                   AttentionHeadAnswer, MultiheadAttentionAnswer, BlockAnswer,
-                                   EmbeddingsAnswer)
-from torch_custom.nn import cross_entropy
-from torch_custom.optim import AdamW, Sgd
 
-from tests.python.gpt2_fp32 import GPT2Answer, GPT2ConfigAnswer
-from torch import optim
 import argparse
+import time
 
 
 
@@ -53,23 +41,49 @@ def create_gpt2_dataset():
     return X,y
 
 
-def benchmark_gpt2(output_dir:str, condition:str=None):
+def benchmark_gpt2(condition:str=None):
 
     torch.manual_seed(42)
     X,y = create_gpt2_dataset()
     X = X.to("cuda")
     y = y.to("cuda")
 
-    # torch.manual_seed(42)
-    # X2,y2 = create_gpt2_dataset()
-    # X2 = X2.to("cuda")
-    # y2 = y2.to("cuda")
-
     seed = 42
     model = None
     optimizer = None
     loss = None
-    if(condition=="custom"):
+
+    if(condition=="custom" or condition=="custom_v0.1.0"):
+
+        if condition=="custom":
+            sys.path.append("../../src/build")
+            sys.path.append("../../")
+
+            from torch_custom.nn import Dropout, Dyt 
+            from torch_custom.math import Sum
+            from torch_custom.gpt import FeedForward, AttentionHead, MultiheadAttention ,Block, Embeddings,GPT2Config,GPT2
+            from tests.python.util import (FeedForwardAnswer,ATConfig,
+                                            AttentionHeadAnswer, MultiheadAttentionAnswer, BlockAnswer,
+                                            EmbeddingsAnswer)
+            from tests.python.gpt2_fp32 import GPT2Answer, GPT2ConfigAnswer
+            from torch_custom.optim import AdamW, Sgd
+            from torch_custom.nn import cross_entropy
+
+        else: #condition=="custom_v0.1.0"
+            sys.path.append("./diy-torch-kernel/src/build")
+            sys.path.append("./diy-torch-kernel")
+            # sys.path.append("./diy-torch-kernel")
+            from torch_custom.nn import Dropout, Dyt 
+            from torch_custom.math import Sum
+            from torch_custom.gpt import FeedForward, AttentionHead, MultiheadAttention ,Block, Embeddings,GPT2Config,GPT2
+            from tests.python.util import (FeedForwardAnswer,ATConfig,
+                                            AttentionHeadAnswer, MultiheadAttentionAnswer, BlockAnswer,
+                                            EmbeddingsAnswer)
+            from tests.python.gpt2_fp32 import GPT2Answer, GPT2ConfigAnswer
+            from torch_custom.optim import AdamW, Sgd
+            from torch_custom.nn import cross_entropy
+
+
         config = GPT2Config(max_len=256,
                 seed=seed,
                 vocab_size=32000,
@@ -99,6 +113,10 @@ def benchmark_gpt2(output_dir:str, condition:str=None):
         optimizer = AdamW(params,lr=1e-4,weight_decay=0.1)
 
     else:
+        sys.path.append("../../")
+        from tests.python.gpt2_fp32 import GPT2Answer, GPT2ConfigAnswer
+        from torch import optim
+
         config = GPT2ConfigAnswer(max_len=256,
                             seed=seed,
                             vocab_size=32000,
@@ -115,7 +133,10 @@ def benchmark_gpt2(output_dir:str, condition:str=None):
         optimizer = optim.AdamW(model.parameters(),lr=1e-4,weight_decay=0.1)
 
     iters = 10
+    elapsed = []
     for iter in range(iters):
+        torch.cuda.synchronize()
+        start = time.perf_counter()
         optimizer.zero_grad()
 
         print(f">>> iter: {iter}")
@@ -132,12 +153,17 @@ def benchmark_gpt2(output_dir:str, condition:str=None):
             print(f"loss:{loss}")
 
         optimizer.step()
+        torch.cuda.synchronize()
+        elapsed.append(time.perf_counter() - start)
+
+    # iter 0 is warm-up, so it is excluded from the average
+    print(f"avg time per iter (iter 1-{iters-1}): {sum(elapsed[1:])/(iters-1)*1000:.2f} ms")
+    print(f"peak memory allocated: {torch.cuda.max_memory_allocated()/1024**2:.1f} MiB")
 
 if __name__ == "__main__": 
 
     parser = argparse.ArgumentParser(description="")
-    parser.add_argument("--output_dir",help="",default="./")
     parser.add_argument("--condition",help="",default="custom")
 
     args = parser.parse_args()
-    benchmark_gpt2(args.output_dir, args.condition)
+    benchmark_gpt2(args.condition)
