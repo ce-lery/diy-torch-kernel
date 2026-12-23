@@ -38,14 +38,15 @@ class _gelu(torch.autograd.Function):
         ctx,
         input: torch.Tensor,
     ):
-        ctx.input = input
+        ctx.save_for_backward(input)
         out = gelu_forward(input)
         return out
 
     @staticmethod
     def backward(ctx, dout):
         dout = dout.to(torch.float32)
-        grad_input = gelu_backward(dout, ctx.input)
+        input, = ctx.saved_tensors
+        grad_input = gelu_backward(dout, input)
 
         # The return value is adjusted to the number of arguments of forward.
         return grad_input, None

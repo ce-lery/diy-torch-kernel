@@ -16,6 +16,17 @@ from collections.abc import Iterable
 from typing import Any
 
 
+def unique_params(params):
+    """Remove the duplicated parameters (same tensor object), keeping the order."""
+    unique = []
+    seen = set()
+    for p in params:
+        if id(p) not in seen:
+            seen.add(id(p))
+            unique.append(p)
+    return unique
+
+
 class AdamW:
     """AdamW Optimizer
 
@@ -40,6 +51,8 @@ class AdamW:
         self.param_groups["eps"] = eps
         self.param_groups["weight_decay"] = weight_decay
 
+        # A tied parameter (e.g. lm_head.weight and token_embeddings.weight) is updated only once
+        params = unique_params(params)
         self.param_groups["params"]=[]
         self.param_groups["params"].extend(params)
         self.state={}
@@ -89,12 +102,11 @@ class AdamW:
                 )
 
     def zero_grad(self):
+        # the gradients are accumulated by autograd, so they are reset to None (same as torch.optim's default)
         group = self.param_groups
 
         for i,param in enumerate(group["params"]):
-            if param.grad is None:
-                continue
-            param.grad = torch.zeros_like(param.grad)
+            param.grad = None
 
 
 class Sgd:
@@ -110,6 +122,8 @@ class Sgd:
         self.param_groups["lr"] = lr
         self.param_groups["momentum"] = momentum
 
+        # A tied parameter (e.g. lm_head.weight and token_embeddings.weight) is updated only once
+        params = unique_params(params)
         self.param_groups["params"]=[]
         self.param_groups["params"].extend(params)
         self.state={}
@@ -143,10 +157,8 @@ class Sgd:
                 )
 
     def zero_grad(self):
-        """ This isn't needed. Because the grad isn't accumurated."""
+        # the gradients are accumulated by autograd, so they are reset to None (same as torch.optim's default)
         group = self.param_groups
 
         for i,param in enumerate(group["params"]):
-            if param.grad is None:
-                continue
-            param.grad = torch.zeros_like(param.grad)
+            param.grad = None

@@ -40,10 +40,9 @@ class _Sum(torch.autograd.Function):
         dx:torch.Tensor,
         debug:bool = False,
     ):
-        ctx.save_for_backward(chain_weight)
+        ctx.save_for_backward(x)
         ctx.dx = dx
         ctx.debug = debug
-        ctx.x = x
 
         out = sum_forward(x)
         return out
@@ -51,8 +50,8 @@ class _Sum(torch.autograd.Function):
     @staticmethod
     def backward(ctx, dout):
  
-        chain_weight = ctx.saved_tensors
-        dx = sum_backward(dout, ctx.x)
+        x, = ctx.saved_tensors
+        dx = sum_backward(dout, x)
 
         if ctx.debug:
             ctx.dx.data = dx.to(torch.float32)

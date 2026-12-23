@@ -184,6 +184,9 @@ class GPT2(nn.Module):
         self.ln = Dyt(config.hidden_size).to("cuda")
         torch.manual_seed(config.seed)
         self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False).to("cuda")
+        # weight tying (same as tests/python/gpt2_fp32.py): token embedding shares the weight with lm_head
+        # https://paperswithcode.com/method/weight-tying
+        self.embedding.token_embeddings.weight = self.lm_head.weight
 
         # apply special scaled init to the residual projections, per GPT-2 paper
         for pn, p in self.named_parameters():

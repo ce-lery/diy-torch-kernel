@@ -70,8 +70,8 @@ class _Embedding(torch.autograd.Function):
         weight: torch.Tensor,
         padding_idx
     ):
-        ctx.input = input
-        ctx.weight = weight
+        ctx.save_for_backward(input)
+        ctx.num_weights = weight.size(0)
         if padding_idx == None:
             ctx.padding_idx = -1
         else:
@@ -83,9 +83,9 @@ class _Embedding(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, dout):
-        num_weights = ctx.weight.data.size(0)
+        input, = ctx.saved_tensors
         dout = dout.to(torch.float32)
-        ctx.weight.grad = embedding_backward(dout, ctx.input, num_weights, ctx.padding_idx)
+        dweight = embedding_backward(dout, input, ctx.num_weights, ctx.padding_idx)
 
         # The return value is adjusted to the number of arguments of forward.
-        return None, None, None
+        return None, dweight, None

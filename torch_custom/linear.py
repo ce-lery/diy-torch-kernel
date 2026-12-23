@@ -50,9 +50,9 @@ class _Linear(torch.autograd.Function):
         weight: torch.Tensor,
         bias: Optional[torch.Tensor] = None
     ):
-        ctx.weight = weight
-        ctx.x = input
-        ctx.bias = bias if bias is not None else None
+        # save_for_backward() releases the saved tensors after backward (ctx attributes are kept until the graph is freed)
+        ctx.save_for_backward(input, weight)
+        ctx.has_bias = bias is not None
 
         out = linear_forward(input, weight.data, bias.data if bias is not None else None)
 
@@ -60,11 +60,12 @@ class _Linear(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, dout):
-        output_mask = [1, 1, 1 if ctx.bias is not None else 0]
+        x, weight = ctx.saved_tensors
+        output_mask = [1, 1, 1 if ctx.has_bias else 0]
         dout = dout.to(torch.float32)
-        dx, ctx.weight.grad, tmp = linear_backward(ctx.x.data, dout, ctx.weight.data, output_mask)
-        if ctx.bias is not None:
-            ctx.bias.grad = tmp
+        dx, dweight, dbias = linear_backward(x.data, dout, weight.data, output_mask)
+        # the gradients of the parameters are returned (not assigned to .grad),
+        # so that autograd accumulates them (e.g. for the tied weight of lm_head and token embedding)
         # the number of returns are same as forward argumnets number
-        return dx, None, None, None
+        return dx, dweight, (dbias if ctx.has_bias else None)
 

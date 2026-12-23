@@ -119,7 +119,7 @@ class _Dropout(torch.autograd.Function):
         offset:int = 0
     ):
         ctx.debug = debug
-        ctx.mask = mask
+        ctx.save_for_backward(mask)
         ctx.dx = dx
         ctx.dropout_ratio = dropout_ratio
         out = dropout_forward(x, mask, dropout_ratio, train, seed, offset)
@@ -128,7 +128,8 @@ class _Dropout(torch.autograd.Function):
     @staticmethod
     def backward(ctx, dout):
         dout = dout.to(torch.float32)
-        dx = dropout_backward(dout, ctx.mask, ctx.dropout_ratio)
+        mask, = ctx.saved_tensors
+        dx = dropout_backward(dout, mask, ctx.dropout_ratio)
         if ctx.debug:
             ctx.dx.data = dx.data
         return dx, None, None, None, None, None, None, None
@@ -174,10 +175,7 @@ class _Dyt(torch.autograd.Function):
         debug:bool = False,
         dx:torch.Tensor = None
     ):
-        ctx.x = x
-        ctx.alpha = alpha
-        ctx.weight = weight
-        ctx.bias = bias
+        ctx.save_for_backward(x, alpha, weight)
         ctx.debug = debug
         ctx.dx = dx
 
@@ -187,14 +185,15 @@ class _Dyt(torch.autograd.Function):
     @staticmethod
     def backward(ctx, dout):
         dout = dout.to(torch.float32)
-        dx, ctx.alpha.grad, ctx.weight.grad, ctx.bias.grad = \
-            dyt_backward(ctx.x, ctx.alpha.data, ctx.weight.data, dout)
+        x, alpha, weight = ctx.saved_tensors
+        dx, dalpha, dweight, dbias = \
+            dyt_backward(x, alpha.data, weight.data, dout)
         
         if ctx.debug:
             ctx.dx.data = dx.to(torch.float32)
 
         # the number of returns are same as forward argumnets number
-        return dx, None, None, None, None, None, None
+        return dx, dalpha, dweight, dbias, None, None
     
 class ScaledDotProductAttention(nn.Module):
     def __init__(self,debug=False):
@@ -242,11 +241,6 @@ class _ScaledDotProductAttention(torch.autograd.Function):
         mask: Optional[torch.Tensor] = None,
         debug:bool = False
     ):
-        ctx.query = query
-        ctx.key = key
-        ctx.value = value
-        # ctx.w = w
-        ctx.mask = mask if mask is not None else None
         ctx.debug = debug
         ctx.dq = dq
         ctx.dv = dv
@@ -259,19 +253,20 @@ class _ScaledDotProductAttention(torch.autograd.Function):
 
         if w is not None:
             w.data = w_ret.data
-        ctx.w = w_ret
+        ctx.save_for_backward(query, key, value, w_ret, mask)
         return out
 
     @staticmethod
     def backward(ctx, dout):
         dout = dout.to(torch.float32)
+        query, key, value, w, mask = ctx.saved_tensors
         dv, dq, dk = \
             sdpa_backward(dout, 
-                          ctx.w.data, 
-                          ctx.query.data,
-                          ctx.key.data,
-                          ctx.value.data,
-                          ctx.mask.data if ctx.mask is not None else None)
+                          w.data, 
+                          query.data,
+                          key.data,
+                          value.data,
+                          mask.data if mask is not None else None)
 
         if ctx.debug:
             ctx.dq.data = dq.to(torch.float32)
