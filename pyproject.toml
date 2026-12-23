@@ -14,6 +14,15 @@ dependencies = [
     "sentencepiece>=0.2.1",
     "setuptools>=78.1.0",
     "tiktoken>=0.10.0",
-    "torch==2.6.0",
+    "torch==2.13.0",
     "tqdm>=4.67.1",
 ]
+
+# torch built for CUDA 13.0 (supports RTX 5090 / sm_120)
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true

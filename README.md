@@ -21,7 +21,7 @@ docker compose run kernel_diy
 Install libtorch and other tools.
 
 ```bash
-uv python install 3.10
+# uv python install 3.10
 uv sync
 bash scripts/install.sh
 ```
@@ -35,7 +35,8 @@ bash scripts/build.sh
 ### Run Training by Python
 
 Please run as follows.
-```
+
+```bash
 cd exampels/pretrain
 bash dataset.sh
 bash tokenizer.sh

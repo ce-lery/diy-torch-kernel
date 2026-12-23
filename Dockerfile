@@ -2,7 +2,8 @@
 # FROM nvcr.io/nvidia/pytorch:24.10-py3
 # FROM nvcr.io/nvidia/pytorch:24.06-py3
 # refer:https://hub.docker.com/layers/nvidia/cuda/11.8.0-cudnn8-devel-ubuntu22.04/images/sha256-ee127a83b5269251476a3a1933972735a0a8a3269d35fda374f548212687d5db?context=explore
-FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-devel
+# FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-devel
+FROM pytorch/pytorch:2.13.0-cuda13.0-cudnn9-devel
 
 # ENV HOME /home
 # ENV PYENV_ROOT $HOME/.pyenv
@@ -54,12 +55,15 @@ RUN apt-get update \
     bison \
     nvtop \
     htop \
-    python3.10-venv \
-    python3.10-dev \
+    python3.12-venv \
+    python3.12-dev \
     graphviz \
-    unzip
+    unzip \
+    tmux
 
-RUN pip install uv
+# RUN pip install uv
+ADD https://astral.sh/uv/0.11.32/install.sh /uv-installer.sh
+
 # RUN pip install sentencepiece==0.2.0
 # RUN pip install datasets==2.20.0
 # RUN pip install evaluate==0.4.2
