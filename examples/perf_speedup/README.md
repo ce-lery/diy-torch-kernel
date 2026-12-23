@@ -46,6 +46,15 @@ To compare only `optimizer.step()` between `torch.optim.AdamW` (foreach / fused 
 uv run python bench_adamw.py
 ```
 
+To measure the GPU memory (`torch.cuda.memory_allocated()`) at each phase of a training step, please run as follows.
+With `--release`, `y_pred` and `loss` are deleted at the end of each iteration (without it, they are kept until the next iteration like `perf_gpt2.py`).
+
+```bash
+uv run python bench_memory.py --condition=torch
+uv run python bench_memory.py --condition=custom
+uv run python bench_memory.py --condition=custom --release
+```
+
 To measure the training speed and VRAM of torch_custom v0.1.0 (`train_custom.py`) for the table in the introduction of the article, please run as follows after `install_v010.sh`.
 The dataset and the tokenizer are created in `diy-torch-kernel` by the scripts of v0.1.0, and `train_custom.py` is run for 600 seconds after training starts.
 
@@ -53,7 +62,7 @@ The dataset and the tokenizer are created in `diy-torch-kernel` by the scripts o
 bash train_v010.sh 600
 ```
 
-To measure torch_custom v0.2.0 before the speed-up in the article (commit 58f4a46), please run as follows.
+To measure torch_custom v0.2.0 before the speed-up in the article (commit 13d361e, the parent of a577bb0), please run as follows.
 The source is checked out to `results/v0.2.0_before_src`, and the result is saved as `results/perf_speed_custom_v0.2.0_before.sqlite`.
 
 ```bash
