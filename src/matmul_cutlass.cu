@@ -1,6 +1,7 @@
 #include <iostream>
 #include <stdio.h>
 #include <vector>
+#include <algorithm>
 #include <Python.h>
 #include <cuda_runtime.h>
 #include <torch/extension.h>
@@ -10,6 +11,18 @@
 #include <cutlass/gemm/device/gemm_universal.h>
 
 #include "matmul.h"
+
+template <typename LayoutA, typename LayoutB, typename ThreadblockShape, typename WarpShape, int Stages>
+using SimtGemm = cutlass::gemm::device::GemmUniversal<
+    float, LayoutA,
+    float, LayoutB,
+    float, cutlass::layout::RowMajor,
+    float,
+    cutlass::arch::OpClassSimt, cutlass::arch::Sm80,
+    ThreadblockShape, WarpShape, cutlass::gemm::GemmShape<1, 1, 1>,
+    cutlass::epilogue::thread::LinearCombination<float, 1, float, float>,
+    cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<>,
+    Stages, 1, 1>;
 
 /**
  * @brief Run one cutlass SIMT GEMM (multistage mainloop with cp.async, Sm80 or later).
@@ -25,16 +38,7 @@ cutlass::Status RunGemm(
     float alpha, float beta
 )
 {
-    using Gemm = cutlass::gemm::device::GemmUniversal<
-        float, LayoutA,
-        float, LayoutB,
-        float, cutlass::layout::RowMajor,
-        float,
-        cutlass::arch::OpClassSimt, cutlass::arch::Sm80,
-        ThreadblockShape, WarpShape, cutlass::gemm::GemmShape<1, 1, 1>,
-        cutlass::epilogue::thread::LinearCombination<float, 1, float, float>,
-        cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<>,
-        Stages, 1, 1>;
+    using Gemm = SimtGemm<LayoutA, LayoutB, ThreadblockShape, WarpShape, Stages>;
 
     bool use_split_k = (split_k > 1);
     typename Gemm::Arguments args(
@@ -58,11 +62,57 @@ cutlass::Status RunGemm(
     return gemm_operator.run();
 }
 
+// tile candidates: threadblock shape, warp shape, stages
+using TileL = cutlass::gemm::GemmShape<256, 128, 8>; using WarpL = cutlass::gemm::GemmShape<64, 64, 8>; constexpr int kStagesL = 4;
+using TileM = cutlass::gemm::GemmShape<128, 128, 8>; using WarpM = cutlass::gemm::GemmShape<32, 64, 8>; constexpr int kStagesM = 4;
+using TileS = cutlass::gemm::GemmShape<64, 64, 8>;   using WarpS = cutlass::gemm::GemmShape<32, 64, 8>; constexpr int kStagesS = 5;
+
+// number of threadblocks (output tiles)
+static long long int EstimateTiles(int m, int n, int batch, int tile_m, int tile_n)
+{
+    return (long long int)((m + tile_m - 1) / tile_m) * ((n + tile_n - 1) / tile_n) * batch;
+}
+
+/**
+ * @brief Estimate the GEMM time (arbitrary unit) of one tile shape and split-k slices.
+ * @details
+ *      time = (threadblocks per SM) * tile_m * tile_n * (k / split_k + overhead) / efficiency
+ *      - threadblocks per SM: ceil(threadblocks / SMs).
+ *        If only a few threadblocks run on an SM, they cannot use the whole SM,
+ *        so at least min_fill * occupancy threadblocks are counted per wave.
+ *      - efficiency: relative throughput of the tile shape
+ *      - serial split-k adds the reduction cost of split_k partial tiles
+ *      The coefficients are fitted to the GEMMs of GPT2 (batch 8 and 12) on RTX 5090.
+**/
+static double EstimateGemmCost(int m, int n, int k, int batch, int tile_m, int tile_n,
+                               int occupancy, double efficiency, double min_fill, int split_k, int num_sms)
+{
+    long long int tiles = EstimateTiles(m, n, batch, tile_m, tile_n) * split_k;
+    long long int waves = (tiles + (long long int)num_sms * occupancy - 1) / ((long long int)num_sms * occupancy);
+    double blocks_per_sm = std::max((double)((tiles + num_sms - 1) / num_sms), waves * occupancy * min_fill);
+    double cost = blocks_per_sm * tile_m * tile_n * ((double)k / split_k + 32.0) / efficiency;
+    if (split_k > 1) cost += 64.0 * tile_m * tile_n * split_k;
+    return cost;
+}
+
+static int NumSMs()
+{
+    static int num_sms = 0;
+    if (num_sms == 0) {
+        int device;
+        cudaGetDevice(&device);
+        cudaDeviceGetAttribute(&num_sms, cudaDevAttrMultiProcessorCount, device);
+    }
+    return num_sms;
+}
+
 /**
  * @brief Select the tile shape and split-k slices from the problem size, and run the GEMM.
  * @details
- *      - large problem (enough 256x128 tiles to fill the GPU): 256x128 tile, 4 stages
- *      - others: 64x64 tile, 5 stages. If batch == 1, K is split by split-k to increase the number of threadblocks.
+ *      All candidates (256x128, 128x128, 64x64 tile) x (split-k 1, 2, 4, 6) are estimated by EstimateGemmCost,
+ *      and the fastest one is run. This avoids the wave quantization (e.g. 192 tiles on 170 SMs) and
+ *      too large tiles for small matrices (e.g. 256x256 matrices of attention).
+ *      split-k is used only if batch == 1 and the threadblocks without split-k cannot fill one wave.
 **/
 template <typename LayoutA, typename LayoutB>
 cutlass::Status DispatchGemm(
@@ -74,14 +124,41 @@ cutlass::Status DispatchGemm(
     float alpha, float beta
 )
 {
-    long long int large_tiles = (long long int)((m + 255) / 256) * ((n + 127) / 128) * batch;
-    if (large_tiles >= 96) {
-        return RunGemm<LayoutA, LayoutB, cutlass::gemm::GemmShape<256, 128, 8>, cutlass::gemm::GemmShape<64, 64, 8>, 4>(
-            m, n, k, batch, 1, ptrA, lda, stride_a, ptrB, ldb, stride_b, ptrC, ldc, stride_c, ptrD, ldd, stride_d, alpha, beta);
+    static const int occupancy[3] = {
+        std::max(SimtGemm<LayoutA, LayoutB, TileL, WarpL, kStagesL>::maximum_active_blocks(), 1),
+        std::max(SimtGemm<LayoutA, LayoutB, TileM, WarpM, kStagesM>::maximum_active_blocks(), 1),
+        std::max(SimtGemm<LayoutA, LayoutB, TileS, WarpS, kStagesS>::maximum_active_blocks(), 1),
+    };
+    const int tile_m[3] = {TileL::kM, TileM::kM, TileS::kM};
+    const int tile_n[3] = {TileL::kN, TileM::kN, TileS::kN};
+    const double efficiency[3] = {1.0, 0.8, 0.5};
+    const double min_fill[3] = {1.0, 1.0, 0.5};
+    const int split_k_candidates[4] = {1, 2, 4, 6};
+    int num_sms = NumSMs();
+
+    int best_tile = 0, best_split_k = 1;
+    double best_cost = -1.0;
+    for (int t = 0; t < 3; t++) {
+        for (int split_k : split_k_candidates) {
+            // split-k is only for the problem that cannot fill one wave of threadblocks
+            if (split_k > 1 && (batch != 1 || EstimateTiles(m, n, batch, tile_m[t], tile_n[t]) >= (long long int)num_sms * occupancy[t])) break;
+            double cost = EstimateGemmCost(m, n, k, batch, tile_m[t], tile_n[t], occupancy[t], efficiency[t], min_fill[t], split_k, num_sms);
+            if (best_cost < 0 || cost < best_cost) {
+                best_cost = cost; best_tile = t; best_split_k = split_k;
+            }
+        }
     }
-    int split_k = (batch == 1) ? std::min(std::max(k / 320, 1), 32) : 1;
-    return RunGemm<LayoutA, LayoutB, cutlass::gemm::GemmShape<64, 64, 8>, cutlass::gemm::GemmShape<32, 64, 8>, 5>(
-        m, n, k, batch, split_k, ptrA, lda, stride_a, ptrB, ldb, stride_b, ptrC, ldc, stride_c, ptrD, ldd, stride_d, alpha, beta);
+
+    if (best_tile == 0) {
+        return RunGemm<LayoutA, LayoutB, TileL, WarpL, kStagesL>(
+            m, n, k, batch, best_split_k, ptrA, lda, stride_a, ptrB, ldb, stride_b, ptrC, ldc, stride_c, ptrD, ldd, stride_d, alpha, beta);
+    }
+    if (best_tile == 1) {
+        return RunGemm<LayoutA, LayoutB, TileM, WarpM, kStagesM>(
+            m, n, k, batch, best_split_k, ptrA, lda, stride_a, ptrB, ldb, stride_b, ptrC, ldc, stride_c, ptrD, ldd, stride_d, alpha, beta);
+    }
+    return RunGemm<LayoutA, LayoutB, TileS, WarpS, kStagesS>(
+        m, n, k, batch, best_split_k, ptrA, lda, stride_a, ptrB, ldb, stride_b, ptrC, ldc, stride_c, ptrD, ldd, stride_d, alpha, beta);
 }
 
 /**
