@@ -1,18 +1,4 @@
 #! /bin/bash
 
-# Please run "bash scripts/install.sh"
-
+# torch in .venv (pyproject.toml) is used for the build, so libtorch is not downloaded.
 uv sync
-
-# git clone https://github.com/pybind/pybind11.git
-# cd pybind11
-# git checkout v2.13.6
-# cd ../
-
-# refer:https://pytorch.org/get-started/locally/
-# wget https://download.pytorch.org/libtorch/cu124/libtorch-cxx11-abi-shared-with-deps-2.6.0%2Bcu124.zip
-# unzip libtorch-cxx11-abi-shared-with-deps-2.6.0+cu124.zip
-wget https://download.pytorch.org/libtorch/cu124/libtorch-shared-with-deps-2.6.0%2Bcu124.zip
-unzip libtorch-shared-with-deps-2.6.0+cu124
-rm libtorch-shared-with-deps-2.6.0+cu124.zip
-cd ../
