@@ -17,9 +17,9 @@ cd ../
 #refer:https://pytorch.org/get-started/locally/
 # wget https://download.pytorch.org/libtorch/cu124/libtorch-cxx11-abi-shared-with-deps-2.6.0%2Bcu124.zip
 # unzip libtorch-cxx11-abi-shared-with-deps-2.6.0+cu124.zip
-wget https://download.pytorch.org/libtorch/cu124/libtorch-shared-with-deps-2.6.0%2Bcu124.zip
-unzip libtorch-shared-with-deps-2.6.0+cu124
-cd ../
+# wget https://download.pytorch.org/libtorch/cu124/libtorch-shared-with-deps-2.6.0%2Bcu124.zip
+# unzip libtorch-shared-with-deps-2.6.0+cu124
+# cd ../
 
 git clone https://github.com/NVIDIA/cutlass.git
 cd cutlass
